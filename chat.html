@@ -11,7 +11,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v6.98 — 2026-11-24
+  신화미트 주문방 (chat.html) v6.99 — 2026-12-01
+  · v6.99: "분석이 15분 넘게 끝나지 않았습니다" 텔레그램이 이미 복구된 건에도 오던 문제 —
+           자동처리 화면이 한동안 꺼져 있다가 돌아오면, 밀린 건을 다시 분석하면서 동시에 알림도 보냈음(알림이 불필요).
+           → 먼저 다시 분석하고, 3분 뒤에도 안 끝났을 때만 알림. 알림에 자동처리 화면이 켜져 있는지도 표시.
   · v6.98: 거래처 옆에 [미트]/[푸드] 작은 표시 — 미처리 주문 카드, 배송방 차량별 패널.
            회사는 거래처 코드 학습에 고정한 회사, 없으면 최근 전산대조가 매출을 찾은 회사로 판단 (모르면 표시 없음).
            미처리·차량 패널에서 푸드 거래처는 차량별 맨 아래로 정렬.
@@ -3803,8 +3806,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='6.98';
-const APP_BUILD=698;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='6.99';
+const APP_BUILD=699;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
@@ -3834,12 +3837,16 @@ async function pqCheck(){
       if(!m || m.deleted || !m.text || !m.status || m.status==='done'){ pqDel(id); continue; }
       m._room=room.id; CHAT[id]=m;                                  // 최근 200건 밖이어도 처리할 수 있게 올려 둠
       try{ if(document.getElementById('m_'+id)) updateMsg(id, m); }catch(e3){}
-      // ② 15분 넘게 안 끝나면 텔레그램 (메시지당 1회)
+      // ② 15분 넘게 안 끝났으면: 먼저 아래에서 다시 분석을 걸고, 3분 뒤에도 그대로일 때만 텔레그램 (메시지당 1회) — v6.99
       if(now-(e.at||0) > 15*60*1000 && !e.tg){
-        try{ await db.ref('meta/pq/'+id+'/tg').set(now); }catch(e4){}
-        gsCall('tgNotify',{text:'⏳ 주문 분석이 15분 넘게 끝나지 않았습니다\n보낸 사람: '+(m.name||'')+' · '+fmtDT(m.ts||now)+(m.edited?' (수정됨)':'')
-          +'\n상태: '+(m.status==='error'?('실패 — '+String(m.errMsg||'').slice(0,100)):'분석 멈춤')
-          +'\n\n'+String(m.text||'').slice(0,300)+'\n\n자동으로 다시 시도 중입니다. 계속 안 되면 주문방에서 말풍선의 [분석 멈춤 · 다시]를 누르거나 주문노트에 직접 입력하세요.\n'+SITE_URL+'?room=order'}).catch(()=>{});
+        if(!e.tgDue){ try{ await db.ref('meta/pq/'+id+'/tgDue').set(now); }catch(e4){} }
+        else if(now-e.tgDue > 3*60*1000){
+          try{ await db.ref('meta/pq/'+id+'/tg').set(now); }catch(e4){}
+          gsCall('tgNotify',{text:'⏳ 주문 분석이 끝나지 않고 있습니다 (다시 분석해도 3분 넘게 그대로)\n보낸 사람: '+(m.name||'')+' · '+fmtDT(m.ts||now)+(m.edited?' (수정됨)':'')
+            +'\n상태: '+(m.status==='error'?('실패 — '+String(m.errMsg||'').slice(0,100)):'분석 멈춤')
+            +'\n자동처리 화면: '+(IS_RUNNER?'켜짐(이 알림을 보낸 화면)':(runnerAlive()?'켜짐':'꺼져 있음 — 봇 PC의 주문방 자동처리 화면을 확인하세요'))
+            +'\n\n'+String(m.text||'').slice(0,300)+'\n\n주문방에서 말풍선의 [분석 멈춤 · 다시]를 누르거나 주문노트에 직접 입력하세요.\n'+SITE_URL+'?room=order'}).catch(()=>{});
+        }
       }
       if(m.status==='error'){
         const plan=RETRY_PLAN[m.errKind]||RETRY_PLAN.parse;
