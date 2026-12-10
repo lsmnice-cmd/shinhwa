@@ -3311,7 +3311,9 @@ async function processMessage(msgId, m, tok){
   }catch(e){ console.warn('lock',e); return; }   // v6.69: 잠금을 못 잡으면 처리하지 않음 (중복 분석 방지)
   // v6.69: 처리 중 20초마다 잠금 시각 갱신 — 오래 걸려도 다른 화면(자기 자신 포함)이 '멈춤'으로 오인해 또 분석하지 않게
   pqSet(msgId);   // v6.93: 분석 대기열 등록 — 이 기기가 중간에 꺼져도 자동처리 화면이 이어받음
-  const hb=setInterval(async()=>{ try{ const s0=await mref.child('lock').once('value'); if(s0.val()===tok) await mref.child('lockAt').set(Date.now()); }catch(e){} }, 20000);
+  const hbT0=Date.now();
+  const hb=setInterval(async()=>{ if(Date.now()-hbT0>6*60*1000){ clearInterval(hb); return; }   // v7.00: 6분 넘게 안 끝나면 갱신 중단 → 다른 화면이 이어받음
+    try{ const s0=await mref.child('lock').once('value'); if(s0.val()===tok) await mref.child('lockAt').set(Date.now()); }catch(e){} }, 20000);
   const guard=async()=>{ try{ return (await mref.child('lock').once('value')).val()===tok; }catch(e){ return true; } };
   try{
     // v6.87 ①: 같은 내용 메시지가 10분 안에 이미 있으면(재전송·두 번 보냄) 분석하지 않음
@@ -3806,8 +3808,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='6.99';
-const APP_BUILD=699;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.02';
+const APP_BUILD=702;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
@@ -3820,15 +3822,16 @@ async function pqSettle(id){
 }
 function startPq(){
   try{ db.ref('meta/pq').on('value', s=>{ PQ=s.val()||{}; }, ()=>{}); }catch(e){}
-  setInterval(()=>{ if(IS_RUNNER || !runnerAlive()) pqCheck().catch(()=>{}); }, (IS_RUNNER?30:60)*1000);
+  setInterval(()=>{ pqCheck().catch(()=>{}); }, (IS_RUNNER?30:60)*1000);   // v7.00: 자동처리 화면이 살아 있어도 다른 화면이 점검(이어받기만)
 }
 async function pqCheck(){
   if(PQ_BUSY || !db || !fbReady) return; PQ_BUSY=true;
   try{
     const now=Date.now();
+    const assist=!IS_RUNNER && runnerAlive();                       // v7.00: 자동처리 화면이 살아 있으면 알림·재시도는 그쪽 몫, 나는 멈춘 것 이어받기만
     for(const id of Object.keys(PQ)){
       const e=PQ[id]||{};
-      if(now-(e.at||0) < STALE_MS) continue;                        // 방금 시작한 건 기다림
+      if(now-(e.at||0) < STALE_MS+(assist?30000:0)) continue;                        // 방금 시작한 건 기다림
       const room=ROOMS.find(r=>r.id===(e.room||'order'))||ORDER_ROOM;
       if(!room.parse){ pqDel(id); continue; }
       if(room.id!==CUR_ROOM.id) continue;                           // 이 화면이 보고 있는 방의 것만
@@ -3838,7 +3841,7 @@ async function pqCheck(){
       m._room=room.id; CHAT[id]=m;                                  // 최근 200건 밖이어도 처리할 수 있게 올려 둠
       try{ if(document.getElementById('m_'+id)) updateMsg(id, m); }catch(e3){}
       // ② 15분 넘게 안 끝났으면: 먼저 아래에서 다시 분석을 걸고, 3분 뒤에도 그대로일 때만 텔레그램 (메시지당 1회) — v6.99
-      if(now-(e.at||0) > 15*60*1000 && !e.tg){
+      if(!assist && now-(e.at||0) > 15*60*1000 && !e.tg){
         if(!e.tgDue){ try{ await db.ref('meta/pq/'+id+'/tgDue').set(now); }catch(e4){} }
         else if(now-e.tgDue > 3*60*1000){
           try{ await db.ref('meta/pq/'+id+'/tg').set(now); }catch(e4){}
@@ -3849,6 +3852,7 @@ async function pqCheck(){
         }
       }
       if(m.status==='error'){
+        if(assist) continue;
         const plan=RETRY_PLAN[m.errKind]||RETRY_PLAN.parse;
         if((m.retries||0)<plan.length && now-((m.errAt||m.lockAt||m.ts)||0) < 12*3600*1000){
           // 옛 메시지(작성 12시간 초과)는 scheduleAutoRetry가 안 돌리므로 여기서 직접 한 번 돌림
@@ -3888,9 +3892,10 @@ async function rescueIfStale(id, m){
   if(m.status!=='parsing' && m.status!=='retrying') return;     // v6.69: '재시도 중'에 멈춘 것도 구조
   if(!IS_RUNNER){
     if(!RUNNER_SEEN){ if(!RESCUE_T[id]) RESCUE_T[id]=setTimeout(()=>{ delete RESCUE_T[id]; const cur=CHAT[id]; if(cur) rescueIfStale(id, cur); }, 6000); return; }
-    if(runnerAlive()) return;                                   // 자동처리 화면이 있으면 그쪽이 담당
   }
-  const left=STALE_MS-(Date.now()-(m.lockAt||m.ts||0));
+  // v7.00: 자동처리 화면이 '켜져만 있고 일을 못 하는' 경우에도 멈춰 있지 않게 — 그쪽에 30초 먼저 기회를 주고, 그래도 그대로면 이 화면이 이어받음
+  const assist=!IS_RUNNER && runnerAlive();
+  const left=STALE_MS+(assist?30000:0)-(Date.now()-(m.lockAt||m.ts||0));
   if(left>0){
     if(!RESCUE_T[id]) RESCUE_T[id]=setTimeout(()=>{ delete RESCUE_T[id]; const cur=CHAT[id]; if(cur) rescueIfStale(id, cur); }, left+Math.floor(Math.random()*4000));
     return;
@@ -4013,7 +4018,7 @@ function isLead(){ return !!(ME && USERS[ME.uid] && USERS[ME.uid].lead); }
 function renderPeople(){
   const box=document.getElementById('peopleBox');
   const online=new Set(Object.keys(PRESENCE||{}));
-  const list=Object.keys(USERS).filter(uid=>USERS[uid]&&(USERS[uid].email||USERS[uid].nick||USERS[uid].name))
+  const list=Object.keys(USERS).filter(uid=>USERS[uid]&&!USERS[uid].left&&(USERS[uid].email||USERS[uid].nick||USERS[uid].name))   // v7.01: 퇴사(접속 차단) 처리된 사람은 목록에서 숨김
     .map(uid=>({uid, name:userName(uid), on:online.has(uid), last:USERS[uid].lastSeen||0, team:USERS[uid].team||'', lead:!!USERS[uid].lead, admin:!!USERS[uid].admin, email:USERS[uid].email||''}));
   const teams=[...new Set(list.map(p=>p.team).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
   const canBroad=IS_ADMIN||isLead();
@@ -4043,11 +4048,23 @@ function renderPeople(){
         h+='<span class="pp-name">'+esc(p.name)+(p.admin?' <span style="color:#1a4f9c">🛡관리자</span>':'')+(p.lead?' <span style="color:#e0a800">★팀장</span>':'')+(me?' <span style="font-weight:400;color:var(--muted)">(나)</span>':'')
           +'<div class="pp-sub">'+(p.on?'접속 중':(p.last?'마지막 접속 '+new Date(p.last).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'접속 기록 없음'))+'</div></span>';
       }
-      h+='<button onclick="addTask(\''+esc(p.uid)+'\')">+ 요청</button></div>';
+      h+='<button onclick="addTask(\''+esc(p.uid)+'\')">+ 요청</button>'
+        +((IS_OWNER&&!me)?'<button onclick="revokeUserUI(\''+esc(p.uid)+'\')" title="퇴사자 접속 차단 (대표만)" style="margin-left:4px;border:1px solid #c0392b;background:#fff;color:#c0392b">🚫 차단</button>':'')+'</div>';
     });
   });
   h+='<datalist id="teamList">'+teams.map(t=>'<option value="'+esc(t)+'">').join('')+'</datalist>';
   box.innerHTML=h;
+}
+// v7.01: 🚫 퇴사자 접속 차단 (대표만) — 서버가 승인 명단·Firebase 명단·푸시 알림에서 모두 지우고 다시 신청도 못 하게 막음
+async function revokeUserUI(uid){
+  if(!IS_OWNER){ alert('접속 차단은 대표만 할 수 있습니다.'); return; }
+  const u=USERS[uid]||{}; const nm=userName(uid)||u.email||uid;
+  if(!confirm(nm+' ('+(u.email||'이메일 없음')+') 님의 접속을 차단할까요?\n\n· 주문방·주문노트를 더 이상 열 수 없습니다\n· 푸시 알림도 끊깁니다\n· 다시 접속 신청을 해도 받지 않습니다\n· 지금까지 쓴 대화·주문 기록은 그대로 남습니다\n\n(되돌리려면 구글시트 메뉴 🚚 주문노트 → 🚫 접속 차단 → 차단 해제)')) return;
+  try{
+    const r=await gsCall('revokeUser',{uid, email:(u.email||'').toLowerCase(), by:MYNAME});
+    if(r && r.ok){ toast('🚫 '+nm+' 접속 차단 완료'); renderPeople(); if(r.loginDisabled===false && (r.uids||[]).length) alert('데이터 접근은 차단했습니다.\n다만 구글 로그인 계정 사용 중지는 실패했습니다 (로그인 화면까지는 들어옴).\n\nFirebase 콘솔 → Authentication → 사용자 → '+(u.email||'')+' ⋮ → 계정 사용 중지를 눌러 주세요.\n'+(r.loginError||'')); }
+    else alert('차단 실패: '+((r&&r.error)||'서버 응답 없음')+'\n\n(Apps Script가 v6.3으로 배포돼 있어야 합니다)');
+  }catch(e){ alert('차단 실패: '+(e.message||e)+'\n\n(Apps Script가 v6.3으로 배포돼 있어야 합니다)'); }
 }
 async function userSet(uid, field, val){
   if(!IS_ADMIN) return;
