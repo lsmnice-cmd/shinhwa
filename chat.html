@@ -554,6 +554,10 @@
   #upBanner .bar i{display:block;height:100%;background:#2fb54a;width:0;transition:width .3s}
   .mbg{display:none;position:fixed;inset:0;z-index:350;background:rgba(0,0,0,.4)}
   .mbg.on{display:flex;align-items:center;justify-content:center;padding:12px}
+  /* v7.10: 생산 탭 — 채팅 자리에 생산 화면을 끼움 */
+  #chatPane.prodmode > *:not(#roomTabs):not(#prodBg){display:none!important}
+  #prodBg.embed{display:flex!important;position:static;flex:1;min-height:0;background:var(--panel);padding:0;align-items:stretch;justify-content:center;z-index:auto}
+  #prodBg.embed #prodBox{width:100%!important;max-width:760px!important;max-height:none!important;height:auto;border-radius:0;box-shadow:none;overflow:auto}
   .mbox{background:var(--panel);border-radius:12px;width:min(560px,100%);max-height:88vh;overflow:auto;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
   .mbox h3{margin:0 0 8px;font-size:16px;display:flex;justify-content:space-between;align-items:center}
   .mbox h3 button{border:none;background:none;font-size:18px;cursor:pointer}
@@ -2063,7 +2067,7 @@ function switchRoom(id){
   markRead(r.id);
   renderVehBar(); renderSetPanel();
   applySideForRoom(); setSide(SIDE);
-  if(r.id==='prod' && !IS_RUNNER){ try{ openProd(); }catch(e){} }   // v7.08: 생산 방 = 생산 화면이 먼저 뜸 (닫으면 그 아래에 방 대화·올린 일지)
+  if(r.id==='prod' && !IS_RUNNER){ try{ openProd(); }catch(e){} } else { try{ prodLeaveRoom(); }catch(e){} }   // v7.10: 생산 탭 = 채팅 자리에 생산 화면
 }
 function renderRoomTabs(){
   const el=document.getElementById('roomTabs'); if(!el) return;
@@ -2622,8 +2626,11 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.08] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.11] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.11: 일지 = 오전 생산일지 + 생산 마감일지(오전·오후 전부, 나눠서 표시) · 일지에 입력 시간 표시
+   v7.10: 생산 탭에서는 채팅 자리에 생산 화면이 통째로 들어감(팝업 아님) · 스캔/계산기 안내 문구
+   v7.09: 생산 방 = 생산 화면 전용 (대화·일지 사진 분석은 쓰지 않음 — 직접 입력하므로). 닫으면 주문방으로 돌아감
    v7.08: 탭 = 계획 · 입력 · 수정 · 일지. [수정]에서 그날(또는 다른 날) 입력한 건을 골라 고침 · 생산 방 탭을 누르면 이 화면이 먼저 뜸
    v7.07: 상품명·계획 품목 칸 — 단어나 초성(ㄷㅁㅈ → 돈목전지)을 치면 그동안 쓴 이름이 아래에 뜸
    v7.06: 계산기 [.] 대신 [00.00] 키 — 누르면 소수점 자동(00.00 ↔ 0.00 전환)
@@ -2632,12 +2639,25 @@ function prodBlankForm(){ return {inName:'', outName:'', outBox:'', outKg:'', me
 let PROD={date:'', tab:'in', rows:[], plan:[], hist:[], names:[], prev:null, busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
 function prodF(){ return (PROD.tab==='edit' && PROD.eform) ? PROD.eform : PROD.form; }   // 지금 화면이 다루는 입력틀 (새 입력 / 수정)
 function prodLS(k,v){ try{ if(v===undefined) return localStorage.getItem('prod_'+k)||''; localStorage.setItem('prod_'+k,v); }catch(e){ return ''; } }
+function prodInRoom(){ try{ return typeof CUR_ROOM!=='undefined' && CUR_ROOM.id==='prod'; }catch(e){ return false; } }
+/* 생산 탭: 채팅 자리에 생산 화면을 끼워 넣음 (방 탭 줄만 남기고 채팅·입력칸은 숨김) */
+function prodEmbed(on){
+  const bg=document.getElementById('prodBg'), pane=document.getElementById('chatPane'), tabs=document.getElementById('roomTabs'); if(!bg) return;
+  if(on && pane && tabs){ if(bg.parentNode!==pane || bg.previousElementSibling!==tabs) tabs.insertAdjacentElement('afterend', bg); bg.classList.add('embed','on'); pane.classList.add('prodmode'); }
+  else{ if(pane) pane.classList.remove('prodmode'); if(bg.classList.contains('embed')){ bg.classList.remove('embed','on'); document.body.appendChild(bg); } }
+}
 function openProd(tab){
   PROD.date=PROD.date||todayStr(); if(tab) PROD.tab=tab;
+  if(prodInRoom()){ PROD.keepRoom=false; prodEmbed(true); }
   document.getElementById('prodBg').classList.add('on');
   prodRender(); prodLoad();
 }
-function closeProd(){ document.getElementById('prodBg').classList.remove('on'); prodSugHide(); }
+function closeProd(){
+  if(document.getElementById('prodBg').classList.contains('embed')) return;     // 생산 탭 안에서는 닫지 않음 — 다른 방 탭을 누르면 나감
+  document.getElementById('prodBg').classList.remove('on'); prodSugHide();
+}
+function prodLeaveRoom(){ prodEmbed(false); const bg=document.getElementById('prodBg'); if(bg) bg.classList.remove('on'); prodSugHide(); PROD.keepRoom=false; }
+function prodOldChat(){ PROD.keepRoom=true; prodEmbed(false); document.getElementById('prodBg').classList.remove('on'); prodSugHide(); toast('예전 생산방 대화입니다 — 위의 [🏭 생산] 버튼을 누르면 생산 화면으로 돌아갑니다', 4000); }
 async function prodLoad(){
   PROD.busy=true; prodRender();
   try{ const r=await gsCall('prodList',{date:PROD.date},{timeout:40000});
@@ -2680,7 +2700,7 @@ function prodRender(){
   let h='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:17px">🏭 생산</b>'
     +'<input type="date" value="'+esc(PROD.date)+'" onchange="PROD.date=this.value||todayStr();PROD.report=\'\';PROD.planEd=null;PROD.planDirty=false;PROD.eform=null;prodLoad()" style="font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:6px">'
     +(PROD.busy?'<span style="font-size:12px;color:#888">불러오는 중…</span>':'<button onclick="prodLoad()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer">↻</button>')
-    +'<span style="flex:1"></span><button onclick="closeProd()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button></div>'
+    +'<span style="flex:1"></span>'+(box.parentNode&&box.parentNode.classList.contains('embed')?'':'<button onclick="closeProd()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button>')+'</div>'
     +'<div style="display:flex;border-bottom:1px solid var(--line);margin-bottom:10px">'+prodTabBtn('plan','📋 계획')+prodTabBtn('in','📝 입력')+prodTabBtn('edit','✏ 수정')+prodTabBtn('log','📄 일지')+'</div>';
   h+=(PROD.tab==='in')?prodFormHtml(false):(PROD.tab==='plan')?prodPlanHtml():(PROD.tab==='edit')?prodEditHtml():prodLogHtml();
   const st=box.scrollTop; box.innerHTML=h; box.scrollTop=st;
@@ -2700,14 +2720,16 @@ function prodFormHtml(edit){
   if(plans.length) h+='<div style="margin-bottom:8px">'+prodField('오늘 계획에서 고르기 (없으면 그냥 아래에 입력)','<select onchange="prodPickPlan(this.value)" style="'+PROD_IN+'"><option value="">— 계획 외 작업 —</option>'+plans.map(p=>'<option value="'+esc(p.name)+'"'+(f.plan===p.name?' selected':'')+'>'+esc(p.name)+' '+esc(String(p.qty))+esc(p.unit)+(p.spec?' ('+esc(p.spec)+')':'')+'</option>').join('')+'</select>')+'</div>';
   // ── 투입
   h+=sec('① 투입 (원료)');
-  h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+'</div>';
+  h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+'<div style="font-size:11px;color:#777;margin-top:3px">※ 단어나 초성을 치면 그동안 쓴 이름이 아래에 뜹니다. 눌러서 고르세요.</div></div>';
   f.ins.forEach((x,i)=>{
     h+='<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:6px;background:#f8fafc">'
-      +'<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:6px">'+prodField('이력번호'+(f.ins.length>1?' '+(i+1):''),prodInp('ins.'+i+'.lot',x.lot,'inputmode="numeric" placeholder="스캔하거나 끝 4자리 입력"'),3)
+      +'<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:6px">'+prodField('이력번호'+(f.ins.length>1?' '+(i+1):''),prodInp('ins.'+i+'.lot',x.lot,'inputmode="numeric" placeholder="[📷 스캔]을 눌러 바코드를 찍으세요"'),3)
         +'<button type="button" onclick="prodScan('+i+')" style="'+PROD_BTN+';padding:9px 10px;font-size:14px;white-space:nowrap">📷 스캔</button>'
         +(f.ins.length>1?'<button type="button" onclick="prodInsDel('+i+')" title="이 이력번호 줄 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:7px;padding:9px 10px;cursor:pointer">✕</button>':'')+'</div>'
+      +(i===0?'<div style="font-size:11px;color:#777;margin:-2px 0 6px">※ <b>[📷 스캔]</b>을 누르고 박스 라벨의 바코드를 비추면 이력번호가 자동으로 들어갑니다. (바코드가 안 찍힐 때만 직접 입력)</div>':'')
       +'<div style="display:flex;gap:6px;align-items:flex-end">'+prodField('투입 박스',prodInp('ins.'+i+'.box',x.box,'inputmode="decimal"'))+prodField('투입 kg',prodInp('ins.'+i+'.kg',x.kg,'inputmode="decimal" placeholder="53.33"'),2)
-        +'<button type="button" onclick="prodCalcOpen(\'in\','+i+')" title="계산기 — 박스마다 중량을 더해서 박스 수·합계를 넘김" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div></div>';
+        +'<button type="button" onclick="prodCalcOpen(\'in\','+i+')" title="계산기 — 박스마다 중량을 더해서 박스 수·합계를 넘김" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>'
+      +(i===0?'<div style="font-size:11px;color:#777;margin-top:4px">※ <b>[🧮 계산기]</b>를 누르고 박스마다 중량을 [+]로 더한 뒤 [박스 수 / 중량 넘기기]를 누르면 박스 수와 합계 kg이 자동으로 들어갑니다.</div>':'')+'</div>';
   });
   h+='<button type="button" onclick="prodInsAdd()" style="width:100%;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer;margin-bottom:4px">＋ 이력번호가 다른 원료 추가</button>';
   h+='<div id="prodInSum" style="font-size:12px;color:#555;text-align:right;'+(f.ins.length>1?'':'display:none')+'">투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg</div>';
@@ -2715,7 +2737,8 @@ function prodFormHtml(edit){
   h+=sec('② 생산 (만든 것)');
   h+='<div style="margin-bottom:6px">'+prodField('생산 상품명 (투입과 같으면 비워 둠)',prodInp('outName',f.outName,'data-sug="name" autocomplete="off" placeholder="예: 우정육(다짐육)"'))+'</div>';
   h+='<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:8px">'+prodField('생산 박스',prodInp('outBox',f.outBox,'inputmode="decimal"'))+prodField('생산 kg',prodInp('outKg',f.outKg,'inputmode="decimal" placeholder="51.3"'),2)
-    +'<button type="button" onclick="prodCalcOpen(\'out\',0)" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>';
+    +'<button type="button" onclick="prodCalcOpen(\'out\',0)" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>'
+    +'<div style="font-size:11px;color:#777;margin:-4px 0 8px">※ 생산 중량도 <b>[🧮 계산기]</b>로 더해서 넘길 수 있습니다.</div>';
   h+='<div style="margin-bottom:10px">'+prodField('용도 · 거래처 (기타)',prodInp('memo',f.memo,'list="prodCliDL" placeholder="예: 락구정 / 네이버 2cm / 국거리 2.7k, 불고기"'))+'</div>';
   if(edit) return '<div style="background:#fff7e6;border:1px solid #e6c98a;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px">✏ <b>'+esc(f._title||'')+'</b> 수정 중 — 고친 뒤 아래 [수정 저장]을 누르세요</div>'+h
     +'<div style="display:flex;gap:6px"><button onclick="prodEditCancel()" style="flex:1;padding:13px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:15px;font-weight:800;cursor:pointer">취소</button>'
@@ -3009,52 +3032,63 @@ async function prodPlanSave(btn){
 }
 
 /* ----- 📄 일지: 시트 내용을 일일 마감 일지 모양으로 → JPG로 만들어 카톡·생산방에 공유 ----- */
-function prodLogData(shift){
-  const gs=prodGroups(PROD.rows.filter(r=>(r.shift||'오전')===shift));
-  return [['육절기','🔪 육절기'],['골절기','🦴 골절기'],['','기타']].map(([mc,title])=>({title, rows:gs.filter(g=>mc?g.machine===mc:(g.machine!=='육절기'&&g.machine!=='골절기'))})).filter(s=>s.rows.length);
+function prodLogKinds(){ return [['오전','오전 생산일지','오전 생산 일지'],['마감','생산 마감일지','생산 마감 일지']]; }
+function prodLogData(kind){   // 오전 = 오전 입력만 · 마감 = 오전+오후 전부(오전/오후로 나눠서)
+  const shifts=(kind==='오전')?['오전']:['오전','오후'];
+  const out=[];
+  shifts.forEach(sh=>{
+    const gs=prodGroups(PROD.rows.filter(r=>(r.shift||'오전')===sh));
+    [['육절기','🔪 육절기'],['골절기','🦴 골절기'],['','기타']].forEach(([mc,title])=>{
+      const rows=gs.filter(g=>mc?g.machine===mc:(g.machine!=='육절기'&&g.machine!=='골절기'));
+      if(rows.length) out.push({shift:sh, title:(kind==='마감'?'['+sh+'] ':'')+title, rows});
+    });
+  });
+  return out;
 }
 function prodLogTable(rows){
   const td='border:1px solid #333;padding:5px';
-  return '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>'+['품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].map((t,i)=>'<th style="border:1px solid #333;background:#eee;padding:5px;'+(i===0?'width:34%':i===4?'':'width:12%')+'">'+t+'</th>').join('')+'</tr></thead><tbody>'
-    +rows.map(g=>'<tr><td style="'+td+'"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' ('+esc(g.lots.join(', '))+')':'')+(g.outName&&g.outName!==g.inName?'<br><span style="font-size:11px">→ '+esc(g.outName)+'</span>':'')+'</td><td style="'+td+';text-align:right">'+(g.inBox?g.inBox+'B ':'')+g.inKg+'</td><td style="'+td+';text-align:right">'+g.outKg+'</td><td style="'+td+';text-align:right">'+(g.yieldPct!==''?g.yieldPct+'%':'')+'</td><td style="'+td+'">'+esc(g.memo)+'</td></tr>').join('')
-    +'<tr><td style="'+td+';font-weight:800;text-align:right">합계 '+rows.length+'건</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'inKg')+'</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'outKg')+'</td><td style="'+td+'"></td><td style="'+td+'"></td></tr></tbody></table>';
+  return '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>'+['시간','품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].map((t,i)=>'<th style="border:1px solid #333;background:#eee;padding:5px;'+(i===0?'width:9%':i===1?'width:31%':i===5?'':'width:11%')+'">'+t+'</th>').join('')+'</tr></thead><tbody>'
+    +rows.map(g=>'<tr><td style="'+td+';text-align:center;font-size:12px">'+esc(g.time)+'</td><td style="'+td+'"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' ('+esc(g.lots.join(', '))+')':'')+(g.outName&&g.outName!==g.inName?'<br><span style="font-size:11px">→ '+esc(g.outName)+'</span>':'')+'</td><td style="'+td+';text-align:right">'+(g.inBox?g.inBox+'B ':'')+g.inKg+'</td><td style="'+td+';text-align:right">'+g.outKg+'</td><td style="'+td+';text-align:right">'+(g.yieldPct!==''?g.yieldPct+'%':'')+'</td><td style="'+td+'">'+esc(g.memo)+'</td></tr>').join('')
+    +'<tr><td style="'+td+'"></td><td style="'+td+';font-weight:800;text-align:right">합계 '+rows.length+'건</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'inKg')+'</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'outKg')+'</td><td style="'+td+'"></td><td style="'+td+'"></td></tr></tbody></table>';
 }
+function prodLogTotal(secs){ const all=[].concat(...secs.map(s=>s.rows)); const i=prodSum(all,'inKg'), o=prodSum(all,'outKg'); return {n:all.length, inKg:i, outKg:o, text:'전체 '+all.length+'건 · 투입 '+i+'kg · 생산 '+o+'kg'+(i>0&&o>0?' · 수율 '+prodR2(o/i*100)+'%':'')}; }
 function prodLogHtml(){
   const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
   let h='';
-  ['오전','오후'].forEach(sh=>{
-    const secs=prodLogData(sh); const n=secs.reduce((s,x)=>s+x.rows.length,0);
-    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px;background:#fff"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:15px;flex:1">'+sh+' 생산일지 ('+n+'건)</b>'
-      +'<button onclick="prodLogShare(\''+sh+'\',this)" '+(n?'':'disabled')+' style="'+PROD_BTN+';padding:8px 10px;font-size:13px">📤 JPG로 공유 (카톡 등)</button>'
-      +'<button onclick="prodLogPost(\''+sh+'\',this)" '+(n?'':'disabled')+' style="'+PROD_BTN+';padding:8px 10px;font-size:13px">🏭 생산방에 올리기</button></div>';
-    if(n){ h+='<div style="font-size:12px;color:#555;margin-bottom:6px">'+esc(PROD.date.replace(/-/g,'. '))+' '+wd+'</div>'; secs.forEach(s=>{ h+='<div style="font-weight:800;margin:8px 0 4px">'+s.title+'</div>'+prodLogTable(s.rows); }); }
+  prodLogKinds().forEach(([kind,label])=>{
+    const secs=prodLogData(kind); const tot=prodLogTotal(secs);
+    const cnt=(kind==='마감')?('오전 '+secs.filter(s=>s.shift==='오전').reduce((a,s)=>a+s.rows.length,0)+'건 · 오후 '+secs.filter(s=>s.shift==='오후').reduce((a,s)=>a+s.rows.length,0)+'건'):(tot.n+'건');
+    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px;background:#fff"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:15px;flex:1">'+label+' ('+cnt+')</b>'
+      +'<button onclick="prodLogShare(\''+kind+'\',this)" '+(tot.n?'':'disabled')+' style="'+PROD_BTN+';padding:8px 10px;font-size:13px">📤 JPG로 공유 (카톡 등)</button></div>';
+    if(tot.n){ h+='<div style="font-size:12px;color:#555;margin-bottom:6px">'+esc(PROD.date.replace(/-/g,'. '))+' '+wd+' · '+tot.text+'</div>'; secs.forEach(s=>{ h+='<div style="font-weight:800;margin:8px 0 4px">'+s.title+'</div>'+prodLogTable(s.rows); }); }
     else h+='<div style="color:#888;font-size:13px">입력된 내역이 없습니다</div>';
     h+='</div>';
   });
   h+='<div style="display:flex;gap:6px;margin-bottom:10px"><button onclick="prodReportShow(false,this)" style="flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:800;cursor:pointer">📊 계획 대비 실적 보기</button>'
     +(typeof IS_OWNER!=='undefined'&&IS_OWNER?'<button onclick="prodReportShow(true,this)" style="flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:800;cursor:pointer">📨 텔레그램으로 보내기</button>':'')+'</div>';
   if(PROD.report) h+='<pre style="white-space:pre-wrap;background:#f6f7f9;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;font-family:inherit;line-height:1.5">'+esc(PROD.report)+'</pre>';
+  if(typeof CUR_ROOM!=='undefined') h+='<div style="text-align:center;margin-top:14px"><span onclick="prodOldChat()" style="font-size:12px;color:#888;text-decoration:underline;cursor:pointer">💬 예전 생산방 대화·사진 보기</span></div>';
   return h;
 }
 /* 일지를 그림(캔버스)으로 직접 그림 — 외부 모듈 없이 */
-function prodLogCanvas(shift){
+function prodLogCanvas(kind){
   const W=1240, M=40, F='"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
-  const cols=[0.36,0.13,0.13,0.10,0.28].map(r=>Math.round((W-2*M)*r));
-  const secs=prodLogData(shift);
+  const cols=[0.09,0.31,0.12,0.12,0.10,0.26].map(r=>Math.round((W-2*M)*r));
+  const secs=prodLogData(kind); const tot=prodLogTotal(secs);
+  const titleTxt=(prodLogKinds().find(k=>k[0]===kind)||[])[2]||'생산 일지';
   const cv=document.createElement('canvas'); let ctx=cv.getContext('2d');
   const wrap=(t,w,font)=>{ ctx.font=font; const out=[]; String(t||'').split('\n').forEach(par=>{ let line=''; for(const ch of par){ if(ctx.measureText(line+ch).width>w && line){ out.push(line); line=ch; } else line+=ch; } out.push(line); }); return out.length?out:['']; };
   const f1='bold 26px '+F, f2='24px '+F, f3='20px '+F, LH=34, PAD=10;
-  // 1) 줄 높이 계산
   const lay=secs.map(s=>({title:s.title, rows:s.rows.map(g=>{
-    const c0=wrap(g.inName+(g.lots.length?' ('+g.lots.join(', ')+')':''), cols[0]-2*PAD, f1); const c0b=(g.outName&&g.outName!==g.inName)?wrap('→ '+g.outName, cols[0]-2*PAD, f3):[];
-    const c4=wrap(g.memo, cols[4]-2*PAD, f2);
-    return {g, c0, c0b, c4, h:Math.max(c0.length*LH+c0b.length*28, c4.length*LH, LH)+2*PAD};
+    const c1=wrap(g.inName+(g.lots.length?' ('+g.lots.join(', ')+')':''), cols[1]-2*PAD, f1); const c1b=(g.outName&&g.outName!==g.inName)?wrap('→ '+g.outName, cols[1]-2*PAD, f3):[];
+    const c5=wrap(g.memo, cols[5]-2*PAD, f2);
+    return {g, c1, c1b, c5, h:Math.max(c1.length*LH+c1b.length*28, c5.length*LH, LH)+2*PAD};
   }), sumIn:prodSum(s.rows,'inKg'), sumOut:prodSum(s.rows,'outKg')}));
-  let H=M+90+20+56+20; lay.forEach(s=>{ H+=50+50; s.rows.forEach(r=>H+=r.h); H+=54+16; }); H+=M;
+  let H=M+90+20+56+20; lay.forEach(s=>{ H+=50+50; s.rows.forEach(r=>H+=r.h); H+=54+16; }); H+=60+M;
   cv.width=W; cv.height=H; ctx=cv.getContext('2d');
   ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H); ctx.strokeStyle='#222'; ctx.fillStyle='#111'; ctx.textBaseline='middle';
   let y=M;
-  ctx.lineWidth=3; ctx.strokeRect(M,y,W-2*M,90); ctx.font='bold 40px '+F; ctx.textAlign='center'; ctx.fillText('일 일  마 감  일 지  ('+shift+')', W/2, y+47); y+=110;
+  ctx.lineWidth=3; ctx.strokeRect(M,y,W-2*M,90); ctx.font='bold 40px '+F; ctx.textAlign='center'; ctx.fillText(titleTxt.split('').join(' ').replace(/   /g,'    '), W/2, y+47); y+=110;
   const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
   ctx.lineWidth=1.5; ctx.strokeRect(M,y,W-2*M,56); ctx.fillStyle='#ddd'; ctx.fillRect(M+1,y+1,110,54); ctx.fillRect(M+(W-2*M)/2,y+1,110,54);
   ctx.fillStyle='#111'; ctx.font='bold 22px '+F; ctx.fillText('정/부',M+55,y+29); ctx.fillText('날짜',M+(W-2*M)/2+55,y+29);
@@ -3062,26 +3096,28 @@ function prodLogCanvas(shift){
   const X=[M]; cols.forEach(c=>X.push(X[X.length-1]+c));
   const cellR=(t,i,yy,hh,font)=>{ ctx.font=font||f2; ctx.textAlign='right'; ctx.fillText(String(t), X[i+1]-PAD, yy+hh/2); ctx.textAlign='left'; };
   lay.forEach(s=>{
-    ctx.font='bold 28px '+F; ctx.textAlign='left'; ctx.fillText(s.title.replace(/^[^\s]+\s/,''), M, y+25); y+=50;
+    ctx.font='bold 28px '+F; ctx.textAlign='left'; ctx.fillText(s.title.replace(/[🔪🦴]\s*/u,''), M, y+25); y+=50;
     ctx.fillStyle='#eee'; ctx.fillRect(M,y,W-2*M,50); ctx.fillStyle='#111'; ctx.font='bold 22px '+F; ctx.textAlign='center';
-    ['품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].forEach((t,i)=>{ ctx.fillText(t,(X[i]+X[i+1])/2,y+26); ctx.strokeRect(X[i],y,cols[i],50); }); y+=50; ctx.textAlign='left';
+    ['시간','품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].forEach((t,i)=>{ ctx.fillText(t,(X[i]+X[i+1])/2,y+26); ctx.strokeRect(X[i],y,cols[i],50); }); y+=50; ctx.textAlign='left';
     s.rows.forEach(r=>{ const g=r.g;
       cols.forEach((c,i)=>ctx.strokeRect(X[i],y,c,r.h));
-      let ty=y+PAD+LH/2; ctx.font=f1; r.c0.forEach(l=>{ ctx.fillText(l,X[0]+PAD,ty); ty+=LH; }); ctx.font=f3; r.c0b.forEach(l=>{ ctx.fillText(l,X[0]+PAD,ty-4); ty+=28; });
-      cellR((g.inBox?g.inBox+'B ':'')+g.inKg,1,y,r.h); cellR(g.outKg,2,y,r.h); cellR(g.yieldPct!==''?g.yieldPct+'%':'',3,y,r.h);
-      ty=y+PAD+LH/2; ctx.font=f2; r.c4.forEach(l=>{ ctx.fillText(l,X[4]+PAD,ty); ty+=LH; });
+      ctx.font=f3; ctx.textAlign='center'; ctx.fillText(g.time||'', (X[0]+X[1])/2, y+r.h/2); ctx.textAlign='left';
+      let ty=y+PAD+LH/2; ctx.font=f1; r.c1.forEach(l=>{ ctx.fillText(l,X[1]+PAD,ty); ty+=LH; }); ctx.font=f3; r.c1b.forEach(l=>{ ctx.fillText(l,X[1]+PAD,ty-4); ty+=28; });
+      cellR((g.inBox?g.inBox+'B ':'')+g.inKg,2,y,r.h); cellR(g.outKg,3,y,r.h); cellR(g.yieldPct!==''?g.yieldPct+'%':'',4,y,r.h);
+      ty=y+PAD+LH/2; ctx.font=f2; r.c5.forEach(l=>{ ctx.fillText(l,X[5]+PAD,ty); ty+=LH; });
       y+=r.h; });
-    cols.forEach((c,i)=>ctx.strokeRect(X[i],y,c,54)); cellR('합계 '+s.rows.length+'건',0,y,54,f1); cellR(s.sumIn,1,y,54,f1); cellR(s.sumOut,2,y,54,f1); y+=54+16;
+    cols.forEach((c,i)=>ctx.strokeRect(X[i],y,c,54)); cellR('합계 '+s.rows.length+'건',1,y,54,f1); cellR(s.sumIn,2,y,54,f1); cellR(s.sumOut,3,y,54,f1); y+=54+16;
   });
+  ctx.font='bold 26px '+F; ctx.textAlign='right'; ctx.fillText(tot.text, W-M, y+26);
   return cv;
 }
 function prodLogBlob(shift){ return new Promise((res,rej)=>{ try{ prodLogCanvas(shift).toBlob(b=>b?res(b):rej(new Error('이미지를 만들지 못했습니다')),'image/jpeg',0.92); }catch(e){ rej(e); } }); }
 async function prodLogShare(shift,btn){
   const t=btn.textContent; btn.disabled=true; btn.textContent='만드는 중…';
   try{
-    const blob=await prodLogBlob(shift); const name='생산일지_'+PROD.date+'_'+shift+'.jpg';
+    const blob=await prodLogBlob(shift); const name=(shift==='마감'?'생산마감일지_':'오전생산일지_')+PROD.date+'.jpg';
     const file=new File([blob],name,{type:'image/jpeg'});
-    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:PROD.date+' '+shift+' 생산일지'}); }
+    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:PROD.date+' '+(shift==='마감'?'생산 마감일지':'오전 생산일지')}); }
     else{ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); toast('이 기기는 바로 공유가 안 되어 JPG 파일로 저장했습니다 — 카톡에서 파일을 첨부하세요', 5000); }
   }catch(e){ if(!(e&&e.name==='AbortError')) alert('공유 실패: '+(e.message||e)); }
   btn.disabled=false; btn.textContent=t;
@@ -3106,6 +3142,9 @@ async function prodReportShow(send, btn){
   catch(e){ alert('실패: '+(e.message||e)); }
   btn.disabled=false; btn.textContent=t; prodRender();
 }
+
+/* 주소에 ?room=prod 로 바로 들어온 경우에도 생산 화면이 채팅 자리에 뜨게 */
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady){ clearInterval(t); if(prodInRoom() && !IS_RUNNER && !PROD.keepRoom) openProd(); } }catch(e){} if(n>60) clearInterval(t); }, 1000); })();
 
 async function forceRetry(id){
   const m=CHAT[id]; if(!m||m.sys||!m.text) return;
@@ -4348,8 +4387,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.08';
-const APP_BUILD=708;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.11';
+const APP_BUILD=711;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
