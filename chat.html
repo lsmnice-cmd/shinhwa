@@ -2634,8 +2634,9 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.16] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.17] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.17: 계획 줄의 단위 버튼에 '단위' 이름표 + kg ⇄ 박스 전환 안내
    v7.16: 1층 요청은 두 가지만 — 카트(다음날 작업분) / 박스(해동). 계획 줄 모양 정리(용도·거래처 칸을 한 줄로)
    v7.15: 📦 원료 요청·준비 — 계획 줄에 [카트/박스/해동] 표시 → 지정한 1층 담당에게 요청(쪽지·알림) → [📦 원료] 탭에서 이력번호·계근 → 다음 날 입력에 자동으로 채움
    v7.14: 공유한 JPG(계획표·일지)를 구글 드라이브 '생산일지_JPG' 폴더에 자동 보관
@@ -3077,6 +3078,7 @@ function prodPlanHtml(){
   ['육절기','골절기'].forEach(mc=>{
     const chips=PROD.hist.filter(x=>x.machine===mc && !ed[mc].some(r=>r.name===x.name)).slice(0,14);
     h+='<div style="font-weight:800;margin:10px 0 4px">'+(mc==='육절기'?'🔪':'🦴')+' '+mc+'</div>';
+    if(mc==='육절기') h+='<div style="font-size:11.5px;color:#666;margin-bottom:6px">※ 수량 옆 파란 <b>[kg]</b> 버튼을 누르면 <b>[박스]</b>로 바뀌고, 다시 누르면 kg으로 돌아옵니다. (650kg인지 2박스인지 표시)</div>';
     if(chips.length) h+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">'+chips.map(c=>'<button type="button" onclick=\'prodPlanAdd("'+mc+'",'+esc(JSON.stringify({name:c.name,qty:c.qty,unit:c.unit,spec:c.spec,req:c.req||''}))+')\' style="border:1px solid var(--line);background:#f1f5fb;border-radius:14px;padding:4px 10px;font-size:12.5px;cursor:pointer">＋ '+esc(c.name)+'</button>').join('')+'</div>';
     ed[mc].forEach((r,i)=>{
       const st='box-sizing:border-box;font-size:15px;padding:8px 6px;border:1px solid var(--line);border-radius:6px;min-width:0;background:#fff';
@@ -3087,7 +3089,7 @@ function prodPlanHtml(){
         +'<div style="display:flex;gap:5px;align-items:flex-end;margin-bottom:6px">'
           +'<label style="flex:3;min-width:0">'+cap('품목')+'<input value="'+esc(r.name)+'" data-sug="plan" data-mc="'+mc+'" autocomplete="off" placeholder="초성 가능 (ㅁㅈㅈ)" oninput="prodPlanSetF(\''+mc+'\','+i+',\'name\',this.value)" onchange="prodPlanName(\''+mc+'\','+i+',this.value)" style="'+st+';width:100%"></label>'
           +'<label style="flex:1.5;min-width:0">'+cap('수량')+'<input value="'+esc(r.qty)+'" inputmode="decimal" placeholder="650" oninput="prodPlanSetF(\''+mc+'\','+i+',\'qty\',this.value)" style="'+st+';width:100%;text-align:right"></label>'
-          +'<button type="button" onclick="prodPlanUnit(\''+mc+'\','+i+')" title="누르면 kg ↔ 박스" style="width:48px;height:37px;border:1px solid #1a4f9c;background:'+(r.unit==='B'?'#8a5a00':'#1a4f9c')+';color:#fff;border-radius:6px;font-weight:800;font-size:12px;cursor:pointer">'+(r.unit==='B'?'박스':'kg')+'</button>'
+          +'<span style="display:block">'+cap('단위 (누르면 바뀜)')+'<button type="button" onclick="prodPlanUnit(\''+mc+'\','+i+')" title="누르면 kg ⇄ 박스로 바뀝니다" style="width:86px;height:37px;border:1px solid #1a4f9c;background:'+(r.unit==='B'?'#8a5a00':'#1a4f9c')+';color:#fff;border-radius:6px;font-weight:800;font-size:13px;cursor:pointer;white-space:nowrap">'+(r.unit==='B'?'박스':'kg')+' <span style="font-weight:400;opacity:.8;font-size:11px">⇄ '+(r.unit==='B'?'kg':'박스')+'</span></button></span>'
           +'<button type="button" onclick="prodPlanDel(\''+mc+'\','+i+')" title="이 줄 지우기" style="width:34px;height:37px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;cursor:pointer">✕</button></div>'
         +'<label style="display:block;margin-bottom:6px">'+cap('스펙 · 용도 · 거래처')+'<input value="'+esc(r.spec)+'" list="planSpecDL" placeholder="예: 1cm, 4mm / N 8mm / 소들녘" oninput="prodPlanSetF(\''+mc+'\','+i+',\'spec\',this.value)" style="'+st+';width:100%;font-size:14px"></label>'
         +'<div style="display:flex;gap:5px;align-items:center"><span style="font-size:10.5px;font-weight:800;color:#667;white-space:nowrap">1층 요청</span>'+rq('카트','#1a4f9c')+rq('박스','#8a5a00')+'</div></div>';
@@ -4652,8 +4654,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.16';
-const APP_BUILD=716;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.17';
+const APP_BUILD=717;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
