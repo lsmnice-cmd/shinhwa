@@ -851,6 +851,7 @@
 <datalist id="prodList"></datalist>
 <div id="upBanner"></div>
 <div id="peopleBg" onclick="closePeople()"><div id="peopleBox" onclick="event.stopPropagation()"></div></div>
+<div id="prodBg" class="mbg"><div id="prodBox" class="mbox" style="max-width:640px;width:100%;max-height:94vh;overflow:auto" onclick="event.stopPropagation()"></div></div>
 <div id="infoBg" class="mbg" onclick="this.classList.remove('on')"><div id="infoBox" class="mbox" onclick="event.stopPropagation()"></div></div>
 <div id="calBg" class="mbg" onclick="this.classList.remove('on')"><div id="calBox" class="mbox" onclick="event.stopPropagation()"></div></div>
 <div id="taskPopBg" onclick="closeTaskPop()"><div id="taskPop" onclick="event.stopPropagation()"></div></div>
@@ -886,6 +887,7 @@
 <header class="top">
   <h1>신화<b>미트</b> · 주문방</h1>
   <button class="hbtn" onclick="window.open('index.html','_blank')">📓 주문노트</button>
+  <button class="hbtn" onclick="openProd()" title="생산 입력 · 생산계획 · 일지">🏭 생산</button>
   <button class="hbtn" onclick="openMyInfo()" title="내 연차·정보">👤 내정보</button>
   <button class="hbtn" onclick="openCal()" title="회사 일정">📅 회사일정</button>
   <div class="status"><span id="whoami" style="margin-right:4px"></span><span id="fbdot" class="dot"></span><span id="fbstat">연결 준비</span></div>
@@ -2061,6 +2063,7 @@ function switchRoom(id){
   markRead(r.id);
   renderVehBar(); renderSetPanel();
   applySideForRoom(); setSide(SIDE);
+  if(r.id==='prod' && !IS_RUNNER){ try{ openProd(); }catch(e){} }   // v7.08: 생산 방 = 생산 화면이 먼저 뜸 (닫으면 그 아래에 방 대화·올린 일지)
 }
 function renderRoomTabs(){
   const el=document.getElementById('roomTabs'); if(!el) return;
@@ -2411,7 +2414,13 @@ function stateHtml0(id,m){
     }
     return '<span class="m-state error" style="cursor:pointer;text-decoration:underline" onclick="event.stopPropagation();retryMsg(\''+esc(id)+'\')" title="'+esc(tip)+'눌러서 다시 분석">⚠ 실패·재시도</span>';
   }
-  if(m.status==='done')    return '<span class="m-state done">✓</span>';
+  if(m.status==='done'){   // v7.03: ✓를 누르면 분석 내역 · 주문이 하나도 안 만들어졌으면 눈에 띄게
+    const n=(m.orders||[]).some(x=>ORDERS[x]) ? 1 : ordersFromMsg(id).length;
+    const dupOnly=!n && (m.dupOf || /중복/.test(m.res||''));      // 이미 다른 메시지로 등록된 주문 — 누락 아님
+    if(dupOnly) return '<span class="m-state done" style="cursor:pointer;text-decoration:underline" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="같은 주문이 이미 등록돼 있어 건너뜀 — 눌러서 내역 보기">✓ 중복</span>';
+    if(!n && roomOf(id).parse && !m.sys && looksLikeOrder(m.text||'')) return '<span class="m-state" style="cursor:pointer;text-decoration:underline;color:#b35c00;font-weight:800" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="분석은 끝났지만 이 메시지로 만들어진 주문이 없습니다 — 눌러서 사유 보기">⚠ 주문 0건 · 사유</span>';
+    return '<span class="m-state done" style="cursor:pointer" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="눌러서 분석 내역 보기">✓</span>';
+  }
   return '';
 }
 
@@ -2568,6 +2577,536 @@ function startSweepTimers(){   // ★ 초기화 뒤에 호출 (IS_RUNNER 정의 
 }
 
 /* 🔄 강제 재분석 — 상태와 무관하게 되돌린 뒤 다시 분석 (멈춘 분석·재처리용) */
+// v7.03: 🔎 이 메시지가 어떻게 분석됐는지 — 처리 시각·처리 화면·결과 답글·연결된 주문
+async function showParseInfo(id){
+  const m=CHAT[id]; if(!m) return;
+  const L=[];
+  L.push('올린 사람: '+(m.name||'')+' · '+fmtDT(m.ts||0)+(m.edited?' (수정됨)':''));
+  if(m.doneAt) L.push('분석 끝난 시각: '+fmtDT(m.doneAt)+(m.resBy?' · 처리: '+m.resBy:''));
+  if(m.sweep) L.push('자동 재점검 '+m.sweep+'회');
+  const ids=ordersFromMsg(id);
+  L.push('');
+  if(ids.length){
+    L.push('▶ 이 메시지로 만들어진 주문 '+ids.length+'건');
+    ids.slice(0,6).forEach(oid=>{ const o=ORDERS[oid]||{}; L.push('  · '+(o.date||'날짜없음')+' '+(o.vehicle||'차량없음')+' '+(o.client||'')+' — 품목 '+((o.items||[]).length)+'개'); });
+  }else{
+    L.push('▶ 이 메시지로 만들어진 주문: 없음');
+    const gone=(m.orders||[]).filter(x=>!ORDERS[x]);
+    if(gone.length) L.push('  (분석 때는 주문 '+gone.length+'건에 연결됐지만 지금은 없습니다 — 삭제·되돌리기 됐거나 35일보다 오래된 주문)');
+  }
+  // 결과 답글: 메시지에 붙여 둔 것(v7.03~) → 없으면 지금 불러온 대화에서 찾음
+  const reps=[]; for(const k in CHAT){ const x=CHAT[k]; if(x&&x.sys&&x.ref===id) reps.push(x); }
+  reps.sort((a,b)=>(a.ts||0)-(b.ts||0));
+  L.push('');
+  if(m.dupOf) L.push('▶ 사유: 같은 내용의 메시지가 10분 안에 먼저 올라와 있어 건너뜀 (중복 등록 방지)');
+  if(m.res){ L.push('▶ 분석 결과'); L.push(m.res); }
+  if(reps.length){ L.push('▶ 봇 답글 '+reps.length+'개'); reps.slice(-4).forEach(x=>L.push('['+fmtDT(x.ts||0)+(x.by?' · '+x.by:'')+']\n'+String(x.text||'').slice(0,300))); }
+  if(!m.res && !reps.length && !m.dupOf){
+    L.push('▶ 결과 기록을 찾지 못했습니다.');
+    L.push('  봇 답글은 원래 메시지 밑이 아니라 "분석이 끝난 시각"의 대화 위치에 달립니다'+(m.doneAt?' ('+fmtDT(m.doneAt)+' 무렵)':'')+'.');
+    L.push('  [📜 전체 기간]으로 그 시각까지 불러오면 여기에도 표시됩니다.');
+  }
+  if(!ids.length){
+    L.push('');
+    L.push('※ "🔁 중복 n건 건너뜀"이면 같은 주문이 이미 주문노트에 있다는 뜻입니다 (다른 메시지로 등록됨).');
+    L.push('※ 주문노트에 정말 없으면 [확인]을 눌러 다시 분석하세요.');
+    if(confirm(L.join('\n')+'\n\n지금 다시 분석할까요?')) forceRetryNow(id);
+  }else alert(L.join('\n'));
+}
+async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showParseInfo에서 이미 물어봄)
+  const m=CHAT[id]; if(!m||m.sys||!m.text) return;
+  try{
+    await rollbackMsg(id);
+    const tok=newTok(); pqSet(id);
+    await msgRef(id).update({status:'parsing', lock:tok, lockAt:Date.now(), orders:null, retries:0, rescues:null, doneAt:null, errKind:null, errMsg:null, dupOf:null, res:null});
+    await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
+  }catch(e){ alert('재분석 실패: '+e.message); }
+}
+/* ========== [v7.08] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+   저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.08: 탭 = 계획 · 입력 · 수정 · 일지. [수정]에서 그날(또는 다른 날) 입력한 건을 골라 고침 · 생산 방 탭을 누르면 이 화면이 먼저 뜸
+   v7.07: 상품명·계획 품목 칸 — 단어나 초성(ㄷㅁㅈ → 돈목전지)을 치면 그동안 쓴 이름이 아래에 뜸
+   v7.06: 계산기 [.] 대신 [00.00] 키 — 누르면 소수점 자동(00.00 ↔ 0.00 전환)
+   v7.05: 계획 = 품목/수량/단위/스펙 칸 분리 + 누적 자동완성 · 🧮 계산기(박스 수·중량 넘기기) · 📷 이력번호 바코드 스캔 · 이력번호 여러 개 · 일지 JPG 공유 */
+function prodBlankForm(){ return {inName:'', outName:'', outBox:'', outKg:'', memo:'', plan:'', ins:[{lot:'',box:'',kg:''}]}; }
+let PROD={date:'', tab:'in', rows:[], plan:[], hist:[], names:[], prev:null, busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
+function prodF(){ return (PROD.tab==='edit' && PROD.eform) ? PROD.eform : PROD.form; }   // 지금 화면이 다루는 입력틀 (새 입력 / 수정)
+function prodLS(k,v){ try{ if(v===undefined) return localStorage.getItem('prod_'+k)||''; localStorage.setItem('prod_'+k,v); }catch(e){ return ''; } }
+function openProd(tab){
+  PROD.date=PROD.date||todayStr(); if(tab) PROD.tab=tab;
+  document.getElementById('prodBg').classList.add('on');
+  prodRender(); prodLoad();
+}
+function closeProd(){ document.getElementById('prodBg').classList.remove('on'); prodSugHide(); }
+async function prodLoad(){
+  PROD.busy=true; prodRender();
+  try{ const r=await gsCall('prodList',{date:PROD.date},{timeout:40000});
+    if(r&&r.ok){ PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.prev=r.prev||null; if(!PROD.planDirty) PROD.planEd=null; }
+    else throw new Error((r&&r.error)||'응답 없음');
+  }catch(e){ toast('생산 내역을 불러오지 못했습니다: '+(e.message||e)+' (Apps Script 새 버전 배포 확인)', 5000); }
+  PROD.busy=false; prodRender();
+}
+function prodMachine(){ return prodLS('machine')||'육절기'; }
+function prodShiftNow(){ return new Date().getHours()<13?'오전':'오후'; }
+function prodNum(v){ const n=parseFloat(String(v==null?'':v).replace(/,/g,'')); return isFinite(n)?n:0; }
+function prodR2(n){ return Math.round(n*100)/100; }
+function prodSum(arr,f){ return prodR2(arr.reduce((s,x)=>s+prodNum(x[f]),0)); }
+function prodLot4(l){ l=String(l==null?'':l).trim(); if(!l) return ''; return /^\d+$/.test(l)?l.slice(-4).padStart(4,'0'):l.slice(-6); }
+function prodNames(){   // 자동완성: 오늘 이후 주문의 정식 상품명 + 계획 + 오늘 입력한 이름
+  const s=new Set();
+  try{ for(const id in ORDERS){ const o=ORDERS[id]; if(!o||!o.date||o.date<todayStr()) continue; (o.items||[]).forEach(it=>{ if(it.product) s.add(it.product); }); } }catch(e){}
+  PROD.plan.forEach(p=>s.add(p.name)); PROD.rows.forEach(r=>{ s.add(r.inName); if(r.outName) s.add(r.outName); });
+  return [...s].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ko'));
+}
+function prodClients(){
+  const s=new Set(['네이버','N','선작업','재고']);
+  try{ for(const id in ORDERS){ const o=ORDERS[id]; if(o&&o.date>=todayStr()&&o.client) s.add(o.client); } }catch(e){}
+  return [...s];
+}
+/* 같은 세트(한 번에 저장한 투입 여러 줄)를 한 덩어리로 */
+function prodGroups(rows){
+  const m=new Map();
+  rows.forEach(r=>{ const k=r.setId||('row'+r.rowNo); if(!m.has(k)) m.set(k,{setId:r.setId, rows:[]}); m.get(k).rows.push(r); });
+  return [...m.values()].map(g=>{ const f=g.rows[0];
+    return {key:g.setId||('row'+f.rowNo), setId:g.setId, rows:g.rows, machine:f.machine, shift:f.shift, time:f.time, inName:f.inName, outName:g.rows.map(x=>x.outName).find(Boolean)||f.inName,
+      lots:[...new Set(g.rows.map(x=>prodLot4(x.lot)).filter(Boolean))], inBox:prodSum(g.rows,'inBox'), inKg:prodSum(g.rows,'inKg'), outBox:prodSum(g.rows,'outBox'), outKg:prodSum(g.rows,'outKg'),
+      memo:g.rows.map(x=>x.memo).filter(Boolean).join(' / ')};
+  }).map(g=>{ g.yieldPct=(g.inKg>0&&g.outKg>0)?prodR2(g.outKg/g.inKg*100):''; return g; });
+}
+function prodTabBtn(id,lab){ return '<button onclick="PROD.tab=\''+id+'\';prodRender()" style="flex:1;padding:9px 4px;border:none;border-bottom:3px solid '+(PROD.tab===id?'#1a4f9c':'transparent')+';background:none;font-weight:800;font-size:14px;color:'+(PROD.tab===id?'#1a4f9c':'#666')+';cursor:pointer">'+lab+'</button>'; }
+function prodRender(){
+  const box=document.getElementById('prodBox'); if(!box) return;
+  prodSugHook(box);
+  let h='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:17px">🏭 생산</b>'
+    +'<input type="date" value="'+esc(PROD.date)+'" onchange="PROD.date=this.value||todayStr();PROD.report=\'\';PROD.planEd=null;PROD.planDirty=false;PROD.eform=null;prodLoad()" style="font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:6px">'
+    +(PROD.busy?'<span style="font-size:12px;color:#888">불러오는 중…</span>':'<button onclick="prodLoad()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer">↻</button>')
+    +'<span style="flex:1"></span><button onclick="closeProd()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button></div>'
+    +'<div style="display:flex;border-bottom:1px solid var(--line);margin-bottom:10px">'+prodTabBtn('plan','📋 계획')+prodTabBtn('in','📝 입력')+prodTabBtn('edit','✏ 수정')+prodTabBtn('log','📄 일지')+'</div>';
+  h+=(PROD.tab==='in')?prodFormHtml(false):(PROD.tab==='plan')?prodPlanHtml():(PROD.tab==='edit')?prodEditHtml():prodLogHtml();
+  const st=box.scrollTop; box.innerHTML=h; box.scrollTop=st;
+}
+const PROD_IN='width:100%;box-sizing:border-box;font-size:16px;padding:9px 8px;border:1px solid var(--line);border-radius:7px;background:#fff';
+const PROD_BTN='border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;cursor:pointer';
+function prodField(lab,inner,w){ return '<label style="display:block;flex:'+(w||1)+';min-width:0"><span style="display:block;font-size:11px;font-weight:800;color:#555;margin-bottom:2px">'+lab+'</span>'+inner+'</label>'; }
+function prodInp(path,val,extra){ return '<input value="'+esc(val==null?'':String(val))+'" oninput="prodSetF(\''+path+'\',this.value)" '+(extra||'')+' style="'+PROD_IN+'">'; }
+function prodSetF(path,v){ const f=prodF(); const m=path.match(/^ins\.(\d+)\.(\w+)$/); if(m){ if(f.ins[+m[1]]) f.ins[+m[1]][m[2]]=v; } else f[path]=v;  const el=document.getElementById('prodInSum'); if(el) el.textContent='투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg'; }
+function prodFormHtml(edit){
+  const f=edit?PROD.eform:PROD.form, mc=edit?(f.machine||'육절기'):prodMachine(), sh=edit?(f.shift||'오전'):(prodLS('shift_'+PROD.date)||prodShiftNow());
+  const seg=(cur,vals,fn)=>'<div style="display:flex;gap:4px">'+vals.map(v=>'<button type="button" onclick="'+fn+'(\''+v+'\')" style="flex:1;padding:9px 2px;border:2px solid '+(cur===v?'#1a4f9c':'var(--line)')+';background:'+(cur===v?'#1a4f9c':'#fff')+';color:'+(cur===v?'#fff':'#333')+';border-radius:7px;font-weight:800;font-size:14px;cursor:pointer">'+v+'</button>').join('')+'</div>';
+  const plans=PROD.plan.filter(p=>!p.machine||p.machine===mc);
+  const sec=(t)=>'<div style="font-size:12px;font-weight:800;color:#1a4f9c;margin:12px 0 6px;padding-bottom:3px;border-bottom:2px solid #1a4f9c">'+t+'</div>';
+  let h='<div style="display:flex;gap:8px;margin-bottom:8px">'+prodField('기계',seg(mc,['육절기','골절기'],'prodSetMachine'))+prodField('오전/오후',seg(sh,['오전','오후'],'prodSetShift'))+'</div>';
+  h+='<datalist id="prodNameDL">'+prodNames().map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist><datalist id="prodCliDL">'+prodClients().map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist>';
+  if(plans.length) h+='<div style="margin-bottom:8px">'+prodField('오늘 계획에서 고르기 (없으면 그냥 아래에 입력)','<select onchange="prodPickPlan(this.value)" style="'+PROD_IN+'"><option value="">— 계획 외 작업 —</option>'+plans.map(p=>'<option value="'+esc(p.name)+'"'+(f.plan===p.name?' selected':'')+'>'+esc(p.name)+' '+esc(String(p.qty))+esc(p.unit)+(p.spec?' ('+esc(p.spec)+')':'')+'</option>').join('')+'</select>')+'</div>';
+  // ── 투입
+  h+=sec('① 투입 (원료)');
+  h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+'</div>';
+  f.ins.forEach((x,i)=>{
+    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:6px;background:#f8fafc">'
+      +'<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:6px">'+prodField('이력번호'+(f.ins.length>1?' '+(i+1):''),prodInp('ins.'+i+'.lot',x.lot,'inputmode="numeric" placeholder="스캔하거나 끝 4자리 입력"'),3)
+        +'<button type="button" onclick="prodScan('+i+')" style="'+PROD_BTN+';padding:9px 10px;font-size:14px;white-space:nowrap">📷 스캔</button>'
+        +(f.ins.length>1?'<button type="button" onclick="prodInsDel('+i+')" title="이 이력번호 줄 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:7px;padding:9px 10px;cursor:pointer">✕</button>':'')+'</div>'
+      +'<div style="display:flex;gap:6px;align-items:flex-end">'+prodField('투입 박스',prodInp('ins.'+i+'.box',x.box,'inputmode="decimal"'))+prodField('투입 kg',prodInp('ins.'+i+'.kg',x.kg,'inputmode="decimal" placeholder="53.33"'),2)
+        +'<button type="button" onclick="prodCalcOpen(\'in\','+i+')" title="계산기 — 박스마다 중량을 더해서 박스 수·합계를 넘김" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div></div>';
+  });
+  h+='<button type="button" onclick="prodInsAdd()" style="width:100%;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer;margin-bottom:4px">＋ 이력번호가 다른 원료 추가</button>';
+  h+='<div id="prodInSum" style="font-size:12px;color:#555;text-align:right;'+(f.ins.length>1?'':'display:none')+'">투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg</div>';
+  // ── 생산
+  h+=sec('② 생산 (만든 것)');
+  h+='<div style="margin-bottom:6px">'+prodField('생산 상품명 (투입과 같으면 비워 둠)',prodInp('outName',f.outName,'data-sug="name" autocomplete="off" placeholder="예: 우정육(다짐육)"'))+'</div>';
+  h+='<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:8px">'+prodField('생산 박스',prodInp('outBox',f.outBox,'inputmode="decimal"'))+prodField('생산 kg',prodInp('outKg',f.outKg,'inputmode="decimal" placeholder="51.3"'),2)
+    +'<button type="button" onclick="prodCalcOpen(\'out\',0)" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>';
+  h+='<div style="margin-bottom:10px">'+prodField('용도 · 거래처 (기타)',prodInp('memo',f.memo,'list="prodCliDL" placeholder="예: 락구정 / 네이버 2cm / 국거리 2.7k, 불고기"'))+'</div>';
+  if(edit) return '<div style="background:#fff7e6;border:1px solid #e6c98a;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px">✏ <b>'+esc(f._title||'')+'</b> 수정 중 — 고친 뒤 아래 [수정 저장]을 누르세요</div>'+h
+    +'<div style="display:flex;gap:6px"><button onclick="prodEditCancel()" style="flex:1;padding:13px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:15px;font-weight:800;cursor:pointer">취소</button>'
+    +'<button onclick="prodEditSave(this)" style="flex:2;padding:13px;border:none;border-radius:8px;background:#b35c00;color:#fff;font-size:16px;font-weight:800;cursor:pointer">💾 수정 저장</button></div>';
+  h+='<button onclick="prodSave(this)" style="width:100%;padding:13px;border:none;border-radius:8px;background:#1a4f9c;color:#fff;font-size:16px;font-weight:800;cursor:pointer">💾 저장 (시트에 기록)</button>';
+  const mine=prodGroups(PROD.rows.filter(r=>r.machine===mc));
+  h+='<div style="margin-top:14px;font-weight:800;font-size:13px">'+esc(PROD.date)+' '+mc+' 입력 '+mine.length+'건 · 투입 '+prodSum(mine,'inKg')+'kg · 생산 '+prodSum(mine,'outKg')+'kg</div>';
+  h+=mine.slice().reverse().map(g=>'<div style="display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px"><span style="color:#888;font-size:11px;width:54px">'+esc(g.shift)+' '+esc(g.time)+'</span><span style="flex:1;min-width:0"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' <span style="font-family:monospace;color:#1a4f9c">('+esc(g.lots.join(', '))+')</span>':'')+(g.outName&&g.outName!==g.inName?' → '+esc(g.outName):'')+'<br><span style="color:#555">투입 '+(g.inBox?g.inBox+'B ':'')+g.inKg+' · 생산 '+g.outKg+(g.yieldPct!==''?' ('+g.yieldPct+'%)':'')+(g.memo?' · '+esc(g.memo):'')+'</span></span><button onclick="prodEditOpen(\''+esc(g.key)+'\')" title="이 건 고치기" style="border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:6px;padding:4px 8px;cursor:pointer">✏</button><button onclick="prodDelSet(\''+esc(g.setId)+'\')" title="이 건 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:4px 8px;cursor:pointer">🗑</button></div>').join('') || '<div style="color:#888;font-size:13px;padding:8px 0">아직 입력이 없습니다</div>';
+  return h;
+}
+function prodSetMachine(v){ if(PROD.tab==='edit'&&PROD.eform) PROD.eform.machine=v; else prodLS('machine',v); prodRender(); }
+function prodSetShift(v){ if(PROD.tab==='edit'&&PROD.eform) PROD.eform.shift=v; else prodLS('shift_'+PROD.date,v); prodRender(); }
+function prodPickPlan(name){ const f=prodF(); f.plan=name; if(name && !f.inName) f.inName=name; prodRender(); }
+function prodInsAdd(){ prodF().ins.push({lot:'',box:'',kg:''}); prodRender(); }
+function prodInsDel(i){ const f=prodF(); f.ins.splice(i,1); if(!f.ins.length) f.ins.push({lot:'',box:'',kg:''}); prodRender(); }
+/* ----- ✏ 수정: 그날 입력한 건 목록 → 골라서 고침 (다른 날은 위 날짜를 바꾸면 됨) ----- */
+function prodEditHtml(){
+  if(PROD.eform) return prodFormHtml(true);
+  const gs=prodGroups(PROD.rows);
+  let h='<div style="font-size:12px;color:#555;margin-bottom:8px"><b>'+esc(PROD.date)+'</b>에 입력한 내역 '+gs.length+'건입니다. 고칠 건의 [✏ 수정]을 누르세요. <b>다른 날</b>은 맨 위 날짜를 바꾸면 그날 내역이 나옵니다.</div>';
+  h+='<div style="display:flex;gap:6px;margin-bottom:8px"><button onclick="prodDateStep(-1)" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">◀ 전날</button><button onclick="PROD.date=todayStr();PROD.eform=null;prodLoad()" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">오늘</button><button onclick="prodDateStep(1)" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">다음날 ▶</button></div>';
+  if(!gs.length) return h+'<div style="color:#888;font-size:13px;padding:12px 0">이 날짜에 입력한 내역이 없습니다</div>';
+  ['육절기','골절기',''].forEach(mc=>{
+    const list=gs.filter(g=>mc?g.machine===mc:(g.machine!=='육절기'&&g.machine!=='골절기')); if(!list.length) return;
+    h+='<div style="font-weight:800;margin:10px 0 4px">'+(mc==='육절기'?'🔪 육절기':mc==='골절기'?'🦴 골절기':'기타')+' · '+list.length+'건 · 투입 '+prodSum(list,'inKg')+'kg · 생산 '+prodSum(list,'outKg')+'kg</div>';
+    h+=list.map(g=>'<div style="display:flex;gap:6px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line);font-size:13px"><span style="color:#888;font-size:11px;width:54px">'+esc(g.shift)+' '+esc(g.time)+'</span><span style="flex:1;min-width:0"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' <span style="font-family:monospace;color:#1a4f9c">('+esc(g.lots.join(', '))+')</span>':'')+(g.outName&&g.outName!==g.inName?' → '+esc(g.outName):'')+'<br><span style="color:#555">투입 '+(g.inBox?g.inBox+'B ':'')+g.inKg+' · 생산 '+g.outKg+(g.yieldPct!==''?' ('+g.yieldPct+'%)':'')+(g.memo?' · '+esc(g.memo):'')+'</span></span>'
+      +'<button onclick="prodEditOpen(\''+esc(g.key)+'\')" style="'+PROD_BTN+';padding:7px 10px;font-size:13px;white-space:nowrap">✏ 수정</button>'
+      +(g.setId?'<button onclick="prodDelSet(\''+esc(g.setId)+'\')" title="이 건 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:7px 8px;cursor:pointer">🗑</button>':'')+'</div>').join('');
+  });
+  return h;
+}
+function prodDateStep(n){ const d=new Date(PROD.date+'T12:00:00'); d.setDate(d.getDate()+n); const p=x=>String(x).padStart(2,'0'); PROD.date=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); PROD.eform=null; PROD.report=''; PROD.planEd=null; PROD.planDirty=false; prodLoad(); }
+function prodEditOpen(key){
+  const g=prodGroups(PROD.rows).find(x=>x.key===key); if(!g){ toast('그 건을 찾지 못했습니다 — ↻ 새로고침 해 주세요'); return; }
+  const f0=g.rows[0], outRow=g.rows.find(r=>prodNum(r.outKg)||prodNum(r.outBox))||f0;
+  const s=v=>(v===''||v==null)?'':String(v);
+  PROD.eform={_title:g.inName+(g.lots.length?' ('+g.lots.join(', ')+')':''), _setId:g.setId, _rowNos:g.rows.map(r=>r.rowNo), _origName:f0.inName,
+    machine:f0.machine||'육절기', shift:f0.shift||'오전', inName:f0.inName, outName:(g.outName&&g.outName!==f0.inName)?g.outName:'', outBox:s(outRow.outBox), outKg:s(outRow.outKg),
+    memo:g.rows.map(r=>r.memo).filter(Boolean).join(' / '), plan:g.rows.map(r=>r.plan).find(Boolean)||'', ins:g.rows.map(r=>({lot:s(r.lot), box:s(r.inBox), kg:s(r.inKg)}))};
+  PROD.tab='edit'; prodRender(); const b=document.getElementById('prodBox'); if(b) b.scrollTop=0;
+}
+function prodEditCancel(){ PROD.eform=null; prodRender(); }
+async function prodEditSave(btn){
+  const f=PROD.eform; if(!f) return; const inName=String(f.inName||'').trim();
+  if(!inName){ alert('투입 상품명을 입력하세요'); return; }
+  const ins=f.ins.map(x=>({lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim()})).filter(x=>x.lot||x.box||x.kg);
+  const inSum=prodSum(ins,'kg'), outKg=prodNum(f.outKg);
+  if(!inSum && !outKg){ alert('투입 kg 또는 생산 kg을 입력하세요'); return; }
+  if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
+  if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
+  const data={setId:f._setId, rowNos:f._rowNos, origName:f._origName, machine:f.machine, shift:f.shift, inName, ins, outName:String(f.outName||'').trim(), outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
+  btn.disabled=true; btn.textContent='저장 중…';
+  try{ const r=await gsCall('prodUpdate',{data:JSON.stringify(data)},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
+    toast('✏ 고쳤습니다: '+inName); PROD.eform=null; await prodLoad();
+  }catch(e){ alert('수정 실패: '+(e.message||e)+'\n\n고친 내용은 화면에 그대로 있습니다.'); btn.disabled=false; btn.textContent='💾 수정 저장'; }
+}
+async function prodSave(btn){
+  const f=PROD.form; const inName=String(f.inName||'').trim();
+  if(!inName){ alert('투입 상품명을 입력하세요'); return; }
+  const ins=f.ins.map(x=>({lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim()})).filter(x=>x.lot||x.box||x.kg);
+  const inSum=prodSum(ins,'kg'), outKg=prodNum(f.outKg);
+  if(!inSum && !outKg){ alert('투입 kg 또는 생산 kg을 입력하세요'); return; }
+  if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
+  if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
+  const data={date:PROD.date, machine:prodMachine(), shift:prodLS('shift_'+PROD.date)||prodShiftNow(), inName, ins, outName:String(f.outName||'').trim(), outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
+  btn.disabled=true; btn.textContent='저장 중…';
+  try{
+    const r=await gsCall('prodAddSet',{data:JSON.stringify(data)},{timeout:40000});
+    if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
+    toast('💾 저장했습니다: '+inName); PROD.form=prodBlankForm();
+    await prodLoad();
+  }catch(e){ alert('저장 실패: '+(e.message||e)+'\n\n입력한 내용은 그대로 있습니다. 다시 눌러 주세요.'); btn.disabled=false; btn.textContent='💾 저장 (시트에 기록)'; }
+}
+async function prodDelSet(setId){
+  const rs=PROD.rows.filter(r=>r.setId===setId).sort((a,b)=>b.rowNo-a.rowNo);
+  if(!rs.length || !confirm('이 건('+rs[0].inName+(rs.length>1?', 투입 '+rs.length+'줄':'')+')을 시트에서 지울까요?')) return;
+  try{ for(const r of rs){ const x=await gsCall('prodDel',{setId, rowNo:String(r.rowNo)},{timeout:40000}); if(!x||!x.ok) throw new Error((x&&x.error)||'응답 없음'); } toast('지웠습니다'); }
+  catch(e){ alert('지우지 못했습니다: '+(e.message||e)); }
+  prodLoad();
+}
+
+/* ----- 🔎 상품명 검색 목록: 단어 또는 초성으로 그동안 쓴 이름 찾기 ----- */
+const PROD_CHO=['ㄱ','ㄲ','ㄴ','ㄷ','ㄸ','ㄹ','ㅁ','ㅂ','ㅃ','ㅅ','ㅆ','ㅇ','ㅈ','ㅉ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+function prodChoOf(ch){ const c=ch.charCodeAt(0); return (c>=0xAC00&&c<=0xD7A3)?PROD_CHO[Math.floor((c-0xAC00)/588)]:ch; }
+function prodSugMatch(name,q){   // 글자마다: 같거나, 친 글자가 초성이면 그 글자의 초성과 같으면 통과. 반환 = 맞은 위치(-1 없음)
+  const n=String(name).toLowerCase().replace(/\s+/g,''); q=String(q).toLowerCase().replace(/\s+/g,''); if(!q) return 0;
+  for(let i=0;i+q.length<=n.length;i++){ let ok=true; for(let j=0;j<q.length;j++){ const a=q[j], b=n[i+j]; if(a!==b && !(PROD_CHO.includes(a) && prodChoOf(b)===a)){ ok=false; break; } } if(ok) return i; }
+  return -1;
+}
+function prodSugList(kind,mc){
+  const m=new Map(); const add=(n,w)=>{ n=String(n||'').trim(); if(n) m.set(n,(m.get(n)||0)+w); };
+  if(kind==='plan'){ PROD.hist.forEach(h=>add(h.name,(h.machine===mc?1000:0)+(h.cnt||1))); PROD.names.forEach(x=>add(x.name,1)); prodNames().forEach(n=>add(n,1)); }
+  else{ PROD.names.forEach(x=>add(x.name,10+(x.cnt||0))); prodNames().forEach(n=>add(n,5)); }
+  return [...m.entries()].map(([name,w])=>({name,w}));
+}
+let PSUG={el:null, box:null};
+function prodSugHook(box){
+  if(box._sugHook) return; box._sugHook=true;
+  const show=e=>{ const t=e.target; if(t && t.dataset && t.dataset.sug) prodSugShow(t); };
+  box.addEventListener('input',show); box.addEventListener('focusin',show);
+  box.addEventListener('focusout',()=>setTimeout(prodSugHide,180));
+  box.addEventListener('scroll',prodSugHide);
+}
+function prodSugHide(){ if(PSUG.box) PSUG.box.style.display='none'; PSUG.el=null; }
+function prodSugShow(el){
+  if(el._sugSkip){ el._sugSkip=false; return; }
+  const q=String(el.value||'').trim();
+  let list=prodSugList(el.dataset.sug, el.dataset.mc).map(x=>Object.assign({pos:prodSugMatch(x.name,q)},x)).filter(x=>x.pos>=0 && x.name!==q);
+  list.sort((a,b)=>(a.pos===0?0:1)-(b.pos===0?0:1) || b.w-a.w || a.name.localeCompare(b.name,'ko'));
+  list=list.slice(0,q?12:8);
+  if(!list.length){ prodSugHide(); return; }
+  if(!PSUG.box){ const b=document.createElement('div'); b.id='prodSug'; b.style.cssText='position:fixed;z-index:415;background:#fff;border:1px solid #1a4f9c;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);overflow:auto;font-size:15px'; document.body.appendChild(b); PSUG.box=b; }
+  const r=el.getBoundingClientRect(); const b=PSUG.box; PSUG.el=el;
+  b.innerHTML=list.map(x=>'<div data-v="'+esc(x.name)+'" style="padding:10px 12px;border-bottom:1px solid #eef1f5;cursor:pointer">'+esc(x.name)+'</div>').join('');
+  const below=window.innerHeight-r.bottom-8, above=r.top-8, h=Math.min(list.length*42+2, 300);
+  b.style.left=r.left+'px'; b.style.width=Math.max(r.width,200)+'px'; b.style.display='block';
+  if(below>=Math.min(h,150) || below>=above){ b.style.top=(r.bottom+2)+'px'; b.style.bottom='auto'; b.style.maxHeight=Math.max(90,Math.min(h,below))+'px'; }
+  else{ b.style.top='auto'; b.style.bottom=(window.innerHeight-r.top+2)+'px'; b.style.maxHeight=Math.max(90,Math.min(h,above))+'px'; }
+  b.onpointerdown=ev=>{ const it=ev.target.closest('[data-v]'); if(!it) return; ev.preventDefault();
+    const t=PSUG.el; if(!t) return; t.value=it.dataset.v; t._sugSkip=true;
+    t.dispatchEvent(new Event('input',{bubbles:true})); t._sugSkip=false; prodSugHide(); t.dispatchEvent(new Event('change',{bubbles:true})); };
+}
+
+/* ----- 🧮 계산기: 박스마다 중량을 [+]로 더하고, 박스 수·합계를 입력칸으로 넘김 ----- */
+let PCALC={type:'in', i:0, cur:'', mul:null, tape:[]};
+let PCALC_MODE=0;   // [00.00] 키: 0=꺼짐(정수만) · 2=00.00(정수 2자리 뒤 소수점 자동) · 1=0.00(정수 1자리 뒤 소수점 자동)
+function prodCalcFmt(d){ if(!PCALC_MODE) return d; const n=PCALC_MODE; d=d.slice(0,n+2); return d.length<n?d:(d.slice(0,n)+'.'+d.slice(n)); }
+function prodCalcDigits(){ return PCALC.cur.replace('.',''); }
+function prodCalcTarget(){ return PCALC.type==='out'?prodF():prodF().ins[PCALC.i]; }
+function prodCalcOpen(type,i){
+  const F=prodF(); const t=(type==='out')?F:F.ins[i]; if(!t) return;
+  PCALC={type, i, cur:'', mul:null, tape:(type==='out'?(F._tapeOut||[]):(t._tape||[])).slice()};
+  let el=document.getElementById('prodCalc');
+  if(!el){ el=document.createElement('div'); el.id='prodCalc'; el.style.cssText='position:fixed;inset:0;z-index:420;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center'; document.body.appendChild(el); }
+  el.style.display='flex'; prodCalcRender();
+}
+function prodCalcTotal(){ return {box:PCALC.tape.reduce((s,e)=>s+e.n,0), kg:prodR2(PCALC.tape.reduce((s,e)=>s+e.v*(e.n||1)*(e.neg?-1:1),0))}; }
+function prodCalcRender(){
+  const el=document.getElementById('prodCalc'); if(!el) return;
+  const t=prodCalcTotal();
+  const key=(lab,fn,bg,ext)=>'<button type="button" onclick="'+fn+'" style="border:none;border-radius:26px;background:'+bg+';color:#fff;font-size:24px;font-weight:700;padding:0;min-height:58px;cursor:pointer;'+(ext||'')+'">'+lab+'</button>';
+  const num=d=>key(d,'prodCalcKey(\''+d+'\')','#37474f');
+  const tpl=PCALC_MODE===1?'0.00':'00.00';
+  const shown=PCALC.cur ? esc(PCALC.cur)+(PCALC_MODE?'<span style="color:#1b5e20">'+tpl.slice(PCALC.cur.length)+'</span>':'') : (PCALC_MODE?'<span style="color:#1b5e20">'+tpl+'</span>':'0');
+  el.innerHTML='<div onclick="event.stopPropagation()" style="width:min(430px,100%);background:#212121;border-radius:14px 14px 0 0;overflow:hidden">'
+    +'<div style="background:#f5f5f5;max-height:26vh;min-height:90px;overflow:auto;padding:8px 12px;font-family:monospace;font-size:15px" id="prodCalcTape">'
+      +(PCALC.tape.length?PCALC.tape.map((e,k)=>'<div onclick="prodCalcDel('+k+')" style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dotted #ccc;cursor:pointer" title="눌러서 지우기"><span style="color:#888">'+(e.neg?'−':(k+1)+'.')+'</span><span>'+(e.neg?'−'+e.v+' (중량만 뺌)':(e.n>1?e.v+' × '+e.n+' = '+prodR2(e.v*e.n):e.v))+' <span style="color:#b23b32">✕</span></span></div>').join(''):'<div style="color:#999;font-family:inherit;font-size:13px">박스 하나의 중량을 누르고 [+] — 박스마다 반복하세요.<br>[00.00]을 누르면 소수점이 자동으로 찍힙니다 (1751 → 17.51). 한 번 더 누르면 0.00 (820 → 8.20).<br>같은 중량 여러 박스: 중량 [×] 3 [+]</div>')
+    +'</div>'
+    +'<div style="background:#000;color:#00e676;padding:8px 16px;display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:14px;color:#9e9e9e">박스 '+t.box+' · 합계 '+t.kg+'kg</span><span style="font-size:36px;font-weight:700">'+(PCALC.mul!==null?'<span style="font-size:16px;color:#9e9e9e">'+PCALC.mul+' × </span>':'')+shown+'</span></div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:8px 6px 4px">'
+      +key('🗑 전체 지움','prodCalcClearAll()','#455a64','font-size:15px;min-height:48px')+key('✅ 박스 수 / 중량 넘기기','prodCalcSend()','#1976d2','font-size:15px;min-height:48px')+'</div>'
+    +'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:4px 6px 10px">'
+      +key('C','prodCalcKey(\'C\')','#d32f2f')+key('−','prodCalcKey(\'-\')','#546e7a')+key('×','prodCalcKey(\'*\')','#546e7a')+key('⌫','prodCalcKey(\'B\')','#8d6e63')
+      +num('7')+num('8')+num('9')+key('+','prodCalcKey(\'+\')','#00897b','grid-row:span 2')
+      +num('4')+num('5')+num('6')
+      +num('1')+num('2')+num('3')+key('=','prodCalcKey(\'=\')','#546e7a')
+      +key('0','prodCalcKey(\'0\')','#37474f','grid-column:span 2')+key(tpl,'prodCalcKey(\'M\')',PCALC_MODE?'#1976d2':'#78909c','font-size:18px'+(PCALC_MODE?';box-shadow:0 0 0 3px #90caf9 inset':''))+key('닫기','prodCalcClose()','#ffb300','font-size:15px;color:#222')
+    +'</div></div>';
+  el.onclick=prodCalcClose;
+  const tp=document.getElementById('prodCalcTape'); if(tp) tp.scrollTop=tp.scrollHeight;
+}
+function prodCalcCommit(neg){
+  const v=parseFloat(PCALC.cur); if(!isFinite(v) || v===0){ if(PCALC.mul!==null){ PCALC.mul=null; } return false; }
+  if(PCALC.mul!==null){ const n=Math.round(v); if(n>0) PCALC.tape.push({v:PCALC.mul, n, neg:false}); PCALC.mul=null; }
+  else PCALC.tape.push(neg?{v, n:0, neg:true}:{v, n:1, neg:false});
+  PCALC.cur=''; return true;
+}
+function prodCalcKey(k){
+  if(/^\d$/.test(k)){
+    if(PCALC_MODE){ const d=prodCalcDigits(); if(d.length<PCALC_MODE+2) PCALC.cur=prodCalcFmt(d+k); }      // 자리 틀에 맞춰 소수점 자동
+    else if(PCALC.cur.length<8) PCALC.cur=(PCALC.cur==='0'?'':PCALC.cur)+k;
+  }
+  else if(k==='M'){ PCALC_MODE=(PCALC_MODE===0)?2:(PCALC_MODE===2?1:2); PCALC.cur=prodCalcFmt(prodCalcDigits()); }   // 00.00 → 0.00 → 00.00 …
+  else if(k==='B'){ PCALC.cur=PCALC_MODE?prodCalcFmt(prodCalcDigits().slice(0,-1)):PCALC.cur.slice(0,-1); }
+  else if(k==='C'){ PCALC.cur=''; PCALC.mul=null; }
+  else if(k==='*'){ const v=parseFloat(PCALC.cur); if(isFinite(v)&&v>0){ PCALC.mul=v; PCALC.cur=''; } }
+  else if(k==='+'||k==='='){ prodCalcCommit(false); }
+  else if(k==='-'){ prodCalcCommit(true); }
+  prodCalcRender();
+}
+function prodCalcDel(k){ PCALC.tape.splice(k,1); prodCalcRender(); }
+function prodCalcClearAll(){ if(PCALC.tape.length && !confirm('계산 내역을 모두 지울까요?')) return; PCALC.tape=[]; PCALC.cur=''; PCALC.mul=null; prodCalcRender(); }
+function prodCalcClose(){ const el=document.getElementById('prodCalc'); if(el) el.style.display='none'; }
+function prodCalcSend(){
+  prodCalcCommit(false);
+  const t=prodCalcTotal(); if(!PCALC.tape.length){ alert('넘길 내용이 없습니다 — 중량을 누르고 [+]를 누르세요'); prodCalcRender(); return; }
+  const F=prodF();
+  if(PCALC.type==='out'){ F.outBox=String(t.box||''); F.outKg=String(t.kg); F._tapeOut=PCALC.tape.slice(); }
+  else{ const x=F.ins[PCALC.i]; if(x){ x.box=String(t.box||''); x.kg=String(t.kg); x._tape=PCALC.tape.slice(); } }
+  prodCalcClose(); prodRender(); toast('🧮 박스 '+t.box+' · '+t.kg+'kg 넘겼습니다');
+}
+
+/* ----- 📷 이력번호 바코드 스캔 ----- */
+let PSCAN={i:0, stream:null, timer:null, h5:null};
+function prodLotFromCode(raw){
+  raw=String(raw||'').trim();
+  const runs=raw.match(/\d+/g)||[];
+  const twelve=runs.find(r=>r.length===12); if(twelve) return twelve;     // 이력(묶음)번호 = 12자리
+  const all=raw.replace(/\D/g,'');
+  return all||raw;
+}
+async function prodScan(i){
+  PSCAN.i=i;
+  let el=document.getElementById('prodScanBg');
+  if(!el){ el=document.createElement('div'); el.id='prodScanBg'; el.style.cssText='position:fixed;inset:0;z-index:430;background:#000;display:flex;flex-direction:column'; document.body.appendChild(el); }
+  el.style.display='flex';
+  el.innerHTML='<div style="color:#fff;padding:12px 14px;display:flex;justify-content:space-between;align-items:center"><b>📷 이력번호 바코드를 비추세요</b><button onclick="prodScanClose()" style="border:1px solid #888;background:none;color:#fff;border-radius:6px;padding:6px 12px;font-size:14px">닫기</button></div>'
+    +'<div style="flex:1;position:relative;overflow:hidden"><video id="prodScanV" playsinline muted style="width:100%;height:100%;object-fit:cover"></video><div id="prodScanH5" style="position:absolute;inset:0"></div><div style="position:absolute;left:8%;right:8%;top:38%;height:24%;border:3px solid #00e676;border-radius:10px;pointer-events:none"></div></div>'
+    +'<div id="prodScanMsg" style="color:#ccc;padding:10px 14px;font-size:13px">카메라를 켜는 중…</div>';
+  const msg=t=>{ const m=document.getElementById('prodScanMsg'); if(m) m.textContent=t; };
+  const done=raw=>{ const lot=prodLotFromCode(raw); const x=prodF().ins[PSCAN.i]; if(x) x.lot=lot; prodScanClose(); prodRender(); toast('📷 이력번호 '+lot); try{ navigator.vibrate&&navigator.vibrate(80); }catch(e){} };
+  try{
+    if('BarcodeDetector' in window){
+      const det=new BarcodeDetector({formats:['code_128','itf','ean_13','code_39','qr_code','data_matrix']});
+      PSCAN.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}, width:{ideal:1920}, height:{ideal:1080}}});
+      const v=document.getElementById('prodScanV'); v.srcObject=PSCAN.stream; await v.play();
+      msg('초록 네모 안에 바코드가 들어오게 맞추세요');
+      PSCAN.timer=setInterval(async()=>{ try{ const r=await det.detect(v); if(r&&r.length){ done(r[0].rawValue); } }catch(e){} }, 250);
+    }else{
+      msg('스캔 모듈을 불러오는 중… (이 브라우저는 내장 스캔이 없어 보조 모듈을 씁니다)');
+      if(!window.Html5Qrcode){ await new Promise((res,rej)=>{ const s=document.createElement('script'); s.src='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js'; s.onload=res; s.onerror=()=>rej(new Error('스캔 모듈을 불러오지 못했습니다')); document.head.appendChild(s); }); }
+      document.getElementById('prodScanV').style.display='none';
+      PSCAN.h5=new Html5Qrcode('prodScanH5');
+      await PSCAN.h5.start({facingMode:'environment'},{fps:10, qrbox:(w,h)=>({width:Math.floor(w*0.84), height:Math.floor(h*0.3)})}, txt=>done(txt), ()=>{});
+      msg('초록 네모 안에 바코드가 들어오게 맞추세요');
+    }
+  }catch(e){ msg('카메라를 쓸 수 없습니다: '+(e.message||e)+' — 이력번호를 직접 입력해 주세요'); }
+}
+function prodScanClose(){
+  try{ if(PSCAN.timer) clearInterval(PSCAN.timer); PSCAN.timer=null; }catch(e){}
+  try{ if(PSCAN.stream){ PSCAN.stream.getTracks().forEach(t=>t.stop()); PSCAN.stream=null; } }catch(e){}
+  try{ if(PSCAN.h5){ const h=PSCAN.h5; PSCAN.h5=null; h.stop().then(()=>h.clear()).catch(()=>{}); } }catch(e){}
+  const el=document.getElementById('prodScanBg'); if(el) el.style.display='none';
+}
+
+/* ----- 📋 계획: 품목 / 수량 / 단위 / 스펙 칸 분리 + 쌓인 계획에서 자동완성 ----- */
+function prodPlanEd(){
+  if(!PROD.planEd){ PROD.planEd={'육절기':[], '골절기':[]};
+    PROD.plan.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||''}); });
+    ['육절기','골절기'].forEach(mc=>{ if(!PROD.planEd[mc].length) PROD.planEd[mc].push({name:'',qty:'',unit:'K',spec:''}); }); }
+  return PROD.planEd;
+}
+function prodPlanSetF(mc,i,k,v){ const r=prodPlanEd()[mc][i]; if(!r) return; r[k]=v; PROD.planDirty=true; }
+function prodPlanName(mc,i,v){   // 품목을 고르면 지난번에 쓴 단위·스펙을 자동으로 채움 (비어 있을 때만)
+  const r=prodPlanEd()[mc][i]; if(!r) return; r.name=v; PROD.planDirty=true;
+  const h=PROD.hist.find(x=>x.name===v && x.machine===mc) || PROD.hist.find(x=>x.name===v);
+  if(h){ let ch=false; if(!r.spec && h.spec){ r.spec=h.spec; ch=true; } if(h.unit && r.unit!==h.unit && !r.qty){ r.unit=h.unit; ch=true; } if(ch) prodRender(); }
+}
+function prodPlanAdd(mc,h){ const ed=prodPlanEd()[mc]; const row=h?{name:h.name, qty:h.qty===''?'':String(h.qty), unit:h.unit||'K', spec:h.spec||''}:{name:'',qty:'',unit:'K',spec:''};
+  const blank=ed.findIndex(r=>!r.name&&!r.qty&&!r.spec); if(h && blank>=0) ed[blank]=row; else ed.push(row); PROD.planDirty=true; prodRender(); }
+function prodPlanDel(mc,i){ const ed=prodPlanEd()[mc]; ed.splice(i,1); if(!ed.length) ed.push({name:'',qty:'',unit:'K',spec:''}); PROD.planDirty=true; prodRender(); }
+function prodPlanUnit(mc,i){ const r=prodPlanEd()[mc][i]; if(!r) return; r.unit=(r.unit==='K')?'B':'K'; PROD.planDirty=true; prodRender(); }
+function prodPlanPrev(){ if(!PROD.prev) return; if(PROD.planDirty && !confirm('지금 적은 내용을 지우고 '+PROD.prev.date+' 계획을 불러올까요?')) return;
+  PROD.planEd={'육절기':[], '골절기':[]}; PROD.prev.items.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||''}); });
+  ['육절기','골절기'].forEach(mc=>{ if(!PROD.planEd[mc].length) PROD.planEd[mc].push({name:'',qty:'',unit:'K',spec:''}); }); PROD.planDirty=true; prodRender(); toast(PROD.prev.date+' 계획을 불러왔습니다 — 수량을 고치고 저장하세요'); }
+function prodPlanHtml(){
+  const ed=prodPlanEd();
+  const names=[...new Set(PROD.hist.map(h=>h.name).concat(prodNames()))];
+  const specs=[...new Set(PROD.hist.map(h=>h.spec).filter(Boolean))];
+  let h='<datalist id="planNameDL">'+names.map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist><datalist id="planSpecDL">'+specs.map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist>';
+  h+='<div style="font-size:12px;color:#555;margin-bottom:8px">배달 나간 뒤 세우는 일일 생산계획입니다. 한 번 저장한 품목은 쌓여서, 다음부터는 아래 <b>자주 쓰는 품목</b>을 누르거나 품목 칸에 글자를 치면 바로 나옵니다.</div>';
+  if(PROD.prev && PROD.prev.items && PROD.prev.items.length) h+='<button onclick="prodPlanPrev()" style="'+PROD_BTN+';width:100%;padding:9px;font-size:13px;margin-bottom:10px">↩ 지난 계획('+esc(PROD.prev.date)+', '+PROD.prev.items.length+'건) 그대로 불러오기</button>';
+  ['육절기','골절기'].forEach(mc=>{
+    const chips=PROD.hist.filter(x=>x.machine===mc && !ed[mc].some(r=>r.name===x.name)).slice(0,14);
+    h+='<div style="font-weight:800;margin:10px 0 4px">'+(mc==='육절기'?'🔪':'🦴')+' '+mc+'</div>';
+    if(chips.length) h+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">'+chips.map(c=>'<button type="button" onclick=\'prodPlanAdd("'+mc+'",'+esc(JSON.stringify({name:c.name,qty:c.qty,unit:c.unit,spec:c.spec}))+')\' style="border:1px solid var(--line);background:#f1f5fb;border-radius:14px;padding:4px 10px;font-size:12.5px;cursor:pointer">＋ '+esc(c.name)+'</button>').join('')+'</div>';
+    h+='<div style="display:flex;gap:4px;font-size:10.5px;font-weight:800;color:#555;margin-bottom:2px"><span style="flex:3">품목</span><span style="flex:1.6">수량</span><span style="width:44px;text-align:center">단위</span><span style="flex:3">스펙 · 용도</span><span style="width:30px"></span></div>';
+    ed[mc].forEach((r,i)=>{
+      const st='box-sizing:border-box;font-size:15px;padding:8px 6px;border:1px solid var(--line);border-radius:6px;min-width:0;background:#fff';
+      h+='<div style="display:flex;gap:4px;margin-bottom:4px">'
+        + '<input value="'+esc(r.name)+'" data-sug="plan" data-mc="'+mc+'" autocomplete="off" placeholder="품목 (초성 가능)" oninput="prodPlanSetF(\''+mc+'\','+i+',\'name\',this.value)" onchange="prodPlanName(\''+mc+'\','+i+',this.value)" style="'+st+';flex:3">'
+        +'<input value="'+esc(r.qty)+'" inputmode="decimal" placeholder="650" oninput="prodPlanSetF(\''+mc+'\','+i+',\'qty\',this.value)" style="'+st+';flex:1.6;text-align:right">'
+        +'<button type="button" onclick="prodPlanUnit(\''+mc+'\','+i+')" title="누르면 kg ↔ 박스" style="width:44px;border:1px solid #1a4f9c;background:'+(r.unit==='B'?'#8a5a00':'#1a4f9c')+';color:#fff;border-radius:6px;font-weight:800;font-size:12px;cursor:pointer">'+(r.unit==='B'?'박스':'kg')+'</button>'
+        +'<input value="'+esc(r.spec)+'" list="planSpecDL" placeholder="1cm, 4mm / N 8mm" oninput="prodPlanSetF(\''+mc+'\','+i+',\'spec\',this.value)" style="'+st+';flex:3">'
+        +'<button type="button" onclick="prodPlanDel(\''+mc+'\','+i+')" style="width:30px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;cursor:pointer">✕</button></div>';
+    });
+    h+='<button type="button" onclick="prodPlanAdd(\''+mc+'\')" style="width:100%;padding:7px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer">＋ 줄 추가</button>';
+  });
+  h+='<button onclick="prodPlanSave(this)" style="width:100%;padding:13px;border:none;border-radius:8px;background:#1a4f9c;color:#fff;font-size:16px;font-weight:800;cursor:pointer;margin-top:14px">💾 '+esc(PROD.date)+' 계획 저장</button>';
+  return h;
+}
+async function prodPlanSave(btn){
+  const ed=prodPlanEd(); const items=[];
+  ['육절기','골절기'].forEach(mc=>ed[mc].forEach(r=>{ const name=String(r.name||'').trim(); if(!name) return; const q=parseFloat(String(r.qty).replace(/,/g,'')); items.push({machine:mc, name, qty:isFinite(q)?q:'', unit:r.unit||'K', spec:String(r.spec||'').trim()}); }));
+  const noQty=items.filter(x=>x.qty==='');
+  if(noQty.length && !confirm('수량이 비어 있는 줄이 '+noQty.length+'개 있습니다:\n'+noQty.map(x=>'· '+x.name).join('\n')+'\n\n그대로 저장할까요? (비교할 때 달성률이 안 나옵니다)')) return;
+  btn.disabled=true; btn.textContent='저장 중…';
+  try{ const r=await gsCall('planSet',{date:PROD.date, items:JSON.stringify(items), by:MYNAME},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
+    toast('📋 계획 '+r.count+'건 저장'); PROD.planDirty=false; PROD.planEd=null; await prodLoad();
+  }catch(e){ alert('저장 실패: '+(e.message||e)); btn.disabled=false; btn.textContent='💾 계획 저장'; }
+}
+
+/* ----- 📄 일지: 시트 내용을 일일 마감 일지 모양으로 → JPG로 만들어 카톡·생산방에 공유 ----- */
+function prodLogData(shift){
+  const gs=prodGroups(PROD.rows.filter(r=>(r.shift||'오전')===shift));
+  return [['육절기','🔪 육절기'],['골절기','🦴 골절기'],['','기타']].map(([mc,title])=>({title, rows:gs.filter(g=>mc?g.machine===mc:(g.machine!=='육절기'&&g.machine!=='골절기'))})).filter(s=>s.rows.length);
+}
+function prodLogTable(rows){
+  const td='border:1px solid #333;padding:5px';
+  return '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr>'+['품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].map((t,i)=>'<th style="border:1px solid #333;background:#eee;padding:5px;'+(i===0?'width:34%':i===4?'':'width:12%')+'">'+t+'</th>').join('')+'</tr></thead><tbody>'
+    +rows.map(g=>'<tr><td style="'+td+'"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' ('+esc(g.lots.join(', '))+')':'')+(g.outName&&g.outName!==g.inName?'<br><span style="font-size:11px">→ '+esc(g.outName)+'</span>':'')+'</td><td style="'+td+';text-align:right">'+(g.inBox?g.inBox+'B ':'')+g.inKg+'</td><td style="'+td+';text-align:right">'+g.outKg+'</td><td style="'+td+';text-align:right">'+(g.yieldPct!==''?g.yieldPct+'%':'')+'</td><td style="'+td+'">'+esc(g.memo)+'</td></tr>').join('')
+    +'<tr><td style="'+td+';font-weight:800;text-align:right">합계 '+rows.length+'건</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'inKg')+'</td><td style="'+td+';text-align:right;font-weight:800">'+prodSum(rows,'outKg')+'</td><td style="'+td+'"></td><td style="'+td+'"></td></tr></tbody></table>';
+}
+function prodLogHtml(){
+  const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
+  let h='';
+  ['오전','오후'].forEach(sh=>{
+    const secs=prodLogData(sh); const n=secs.reduce((s,x)=>s+x.rows.length,0);
+    h+='<div style="border:1px solid var(--line);border-radius:8px;padding:10px;margin-bottom:10px;background:#fff"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px"><b style="font-size:15px;flex:1">'+sh+' 생산일지 ('+n+'건)</b>'
+      +'<button onclick="prodLogShare(\''+sh+'\',this)" '+(n?'':'disabled')+' style="'+PROD_BTN+';padding:8px 10px;font-size:13px">📤 JPG로 공유 (카톡 등)</button>'
+      +'<button onclick="prodLogPost(\''+sh+'\',this)" '+(n?'':'disabled')+' style="'+PROD_BTN+';padding:8px 10px;font-size:13px">🏭 생산방에 올리기</button></div>';
+    if(n){ h+='<div style="font-size:12px;color:#555;margin-bottom:6px">'+esc(PROD.date.replace(/-/g,'. '))+' '+wd+'</div>'; secs.forEach(s=>{ h+='<div style="font-weight:800;margin:8px 0 4px">'+s.title+'</div>'+prodLogTable(s.rows); }); }
+    else h+='<div style="color:#888;font-size:13px">입력된 내역이 없습니다</div>';
+    h+='</div>';
+  });
+  h+='<div style="display:flex;gap:6px;margin-bottom:10px"><button onclick="prodReportShow(false,this)" style="flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:800;cursor:pointer">📊 계획 대비 실적 보기</button>'
+    +(typeof IS_OWNER!=='undefined'&&IS_OWNER?'<button onclick="prodReportShow(true,this)" style="flex:1;padding:10px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:800;cursor:pointer">📨 텔레그램으로 보내기</button>':'')+'</div>';
+  if(PROD.report) h+='<pre style="white-space:pre-wrap;background:#f6f7f9;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px;font-family:inherit;line-height:1.5">'+esc(PROD.report)+'</pre>';
+  return h;
+}
+/* 일지를 그림(캔버스)으로 직접 그림 — 외부 모듈 없이 */
+function prodLogCanvas(shift){
+  const W=1240, M=40, F='"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+  const cols=[0.36,0.13,0.13,0.10,0.28].map(r=>Math.round((W-2*M)*r));
+  const secs=prodLogData(shift);
+  const cv=document.createElement('canvas'); let ctx=cv.getContext('2d');
+  const wrap=(t,w,font)=>{ ctx.font=font; const out=[]; String(t||'').split('\n').forEach(par=>{ let line=''; for(const ch of par){ if(ctx.measureText(line+ch).width>w && line){ out.push(line); line=ch; } else line+=ch; } out.push(line); }); return out.length?out:['']; };
+  const f1='bold 26px '+F, f2='24px '+F, f3='20px '+F, LH=34, PAD=10;
+  // 1) 줄 높이 계산
+  const lay=secs.map(s=>({title:s.title, rows:s.rows.map(g=>{
+    const c0=wrap(g.inName+(g.lots.length?' ('+g.lots.join(', ')+')':''), cols[0]-2*PAD, f1); const c0b=(g.outName&&g.outName!==g.inName)?wrap('→ '+g.outName, cols[0]-2*PAD, f3):[];
+    const c4=wrap(g.memo, cols[4]-2*PAD, f2);
+    return {g, c0, c0b, c4, h:Math.max(c0.length*LH+c0b.length*28, c4.length*LH, LH)+2*PAD};
+  }), sumIn:prodSum(s.rows,'inKg'), sumOut:prodSum(s.rows,'outKg')}));
+  let H=M+90+20+56+20; lay.forEach(s=>{ H+=50+50; s.rows.forEach(r=>H+=r.h); H+=54+16; }); H+=M;
+  cv.width=W; cv.height=H; ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H); ctx.strokeStyle='#222'; ctx.fillStyle='#111'; ctx.textBaseline='middle';
+  let y=M;
+  ctx.lineWidth=3; ctx.strokeRect(M,y,W-2*M,90); ctx.font='bold 40px '+F; ctx.textAlign='center'; ctx.fillText('일 일  마 감  일 지  ('+shift+')', W/2, y+47); y+=110;
+  const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
+  ctx.lineWidth=1.5; ctx.strokeRect(M,y,W-2*M,56); ctx.fillStyle='#ddd'; ctx.fillRect(M+1,y+1,110,54); ctx.fillRect(M+(W-2*M)/2,y+1,110,54);
+  ctx.fillStyle='#111'; ctx.font='bold 22px '+F; ctx.fillText('정/부',M+55,y+29); ctx.fillText('날짜',M+(W-2*M)/2+55,y+29);
+  ctx.textAlign='left'; ctx.font=f2; ctx.fillText('김성구 팀장 / 박종욱 부팀장', M+126, y+29); ctx.fillText(PROD.date.replace(/-/g,'. ')+' '+wd, M+(W-2*M)/2+126, y+29); y+=76;
+  const X=[M]; cols.forEach(c=>X.push(X[X.length-1]+c));
+  const cellR=(t,i,yy,hh,font)=>{ ctx.font=font||f2; ctx.textAlign='right'; ctx.fillText(String(t), X[i+1]-PAD, yy+hh/2); ctx.textAlign='left'; };
+  lay.forEach(s=>{
+    ctx.font='bold 28px '+F; ctx.textAlign='left'; ctx.fillText(s.title.replace(/^[^\s]+\s/,''), M, y+25); y+=50;
+    ctx.fillStyle='#eee'; ctx.fillRect(M,y,W-2*M,50); ctx.fillStyle='#111'; ctx.font='bold 22px '+F; ctx.textAlign='center';
+    ['품목 (이력 끝4)','투입량','생산량','수율','기타 (용도·거래처)'].forEach((t,i)=>{ ctx.fillText(t,(X[i]+X[i+1])/2,y+26); ctx.strokeRect(X[i],y,cols[i],50); }); y+=50; ctx.textAlign='left';
+    s.rows.forEach(r=>{ const g=r.g;
+      cols.forEach((c,i)=>ctx.strokeRect(X[i],y,c,r.h));
+      let ty=y+PAD+LH/2; ctx.font=f1; r.c0.forEach(l=>{ ctx.fillText(l,X[0]+PAD,ty); ty+=LH; }); ctx.font=f3; r.c0b.forEach(l=>{ ctx.fillText(l,X[0]+PAD,ty-4); ty+=28; });
+      cellR((g.inBox?g.inBox+'B ':'')+g.inKg,1,y,r.h); cellR(g.outKg,2,y,r.h); cellR(g.yieldPct!==''?g.yieldPct+'%':'',3,y,r.h);
+      ty=y+PAD+LH/2; ctx.font=f2; r.c4.forEach(l=>{ ctx.fillText(l,X[4]+PAD,ty); ty+=LH; });
+      y+=r.h; });
+    cols.forEach((c,i)=>ctx.strokeRect(X[i],y,c,54)); cellR('합계 '+s.rows.length+'건',0,y,54,f1); cellR(s.sumIn,1,y,54,f1); cellR(s.sumOut,2,y,54,f1); y+=54+16;
+  });
+  return cv;
+}
+function prodLogBlob(shift){ return new Promise((res,rej)=>{ try{ prodLogCanvas(shift).toBlob(b=>b?res(b):rej(new Error('이미지를 만들지 못했습니다')),'image/jpeg',0.92); }catch(e){ rej(e); } }); }
+async function prodLogShare(shift,btn){
+  const t=btn.textContent; btn.disabled=true; btn.textContent='만드는 중…';
+  try{
+    const blob=await prodLogBlob(shift); const name='생산일지_'+PROD.date+'_'+shift+'.jpg';
+    const file=new File([blob],name,{type:'image/jpeg'});
+    if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title:PROD.date+' '+shift+' 생산일지'}); }
+    else{ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); toast('이 기기는 바로 공유가 안 되어 JPG 파일로 저장했습니다 — 카톡에서 파일을 첨부하세요', 5000); }
+  }catch(e){ if(!(e&&e.name==='AbortError')) alert('공유 실패: '+(e.message||e)); }
+  btn.disabled=false; btn.textContent=t;
+}
+async function prodLogPost(shift,btn){
+  if(!confirm(PROD.date+' '+shift+' 생산일지를 생산방에 올릴까요?')) return;
+  const t=btn.textContent; btn.disabled=true; btn.textContent='올리는 중…';
+  try{
+    const blob=await prodLogBlob(shift);
+    const b64=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(new Error('이미지를 읽지 못했습니다')); r.readAsDataURL(blob); });
+    const cap='📄 '+PROD.date.slice(5).replace('-','/')+' '+shift+' 생산일지';
+    const r=await photoUpload(b64,'생산일지_'+PROD.date+'_'+shift+'.jpg',cap,'생산');
+    await db.ref('rooms/prod/chat').push().set({uid:ME.uid, name:MYNAME, text:cap, photo:{id:r.id}, ts:Date.now(), status:null});
+    toast('🏭 생산방에 올렸습니다');
+  }catch(e){ alert('올리지 못했습니다: '+(e.message||e)); }
+  btn.disabled=false; btn.textContent=t;
+}
+async function prodReportShow(send, btn){
+  if(send && !confirm(PROD.date+' 계획 대비 실적을 대표 텔레그램으로 보낼까요?')) return;
+  const t=btn.textContent; btn.disabled=true; btn.textContent='계산 중…';
+  try{ const r=await gsCall('prodReport',{date:PROD.date, send:send?'true':'false'},{timeout:60000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음'); PROD.report=r.text; if(send) toast('📨 보냈습니다'); }
+  catch(e){ alert('실패: '+(e.message||e)); }
+  btn.disabled=false; btn.textContent=t; prodRender();
+}
+
 async function forceRetry(id){
   const m=CHAT[id]; if(!m||m.sys||!m.text) return;
   const busy=(m.status==='parsing'||m.status==='retrying') && Date.now()-((m.lockAt||m.ts)||0) < 60*1000;
@@ -3319,7 +3858,7 @@ async function processMessage(msgId, m, tok){
     // v6.87 ①: 같은 내용 메시지가 10분 안에 이미 있으면(재전송·두 번 보냄) 분석하지 않음
     { const dupOf=findDupMessage(msgId, m);
       if(dupOf){
-        await mref.update({status:'done', doneAt:Date.now(), dupOf, orders:null, errKind:null, errMsg:null, rescues:null});
+        await mref.update({status:'done', doneAt:Date.now(), dupOf, orders:null, errKind:null, errMsg:null, rescues:null, res:'🔁 같은 내용의 메시지가 '+fmtDT(CHAT[dupOf].ts)+'에 이미 올라와 있어 건너뜀', resBy:(IS_RUNNER?'🤖 자동처리':MYNAME)});
         await db.ref('chat').push().set({sys:1, kind:'', ref:msgId, ts:Date.now(), text:'🔁 같은 내용의 메시지가 '+fmtDT(CHAT[dupOf].ts)+'에 이미 올라와 있어 건너뜀 (중복 등록 방지)\n다른 주문이면 내용을 조금 바꿔(예: 줄 추가) 다시 올려 주세요', by:(IS_RUNNER?'🤖 자동처리':MYNAME)});
         return;
       } }
@@ -3353,6 +3892,7 @@ async function processMessage(msgId, m, tok){
     if(!tot.ids.length && !tot.dup) lines.push('🚨 주문으로 인식하지 못했습니다 — 형식을 확인하거나 관리자에게 문의하세요');
     const kind = (!tot.ids.length && !tot.dup) ? 'err' : (tot.needClient?'warn':'');
     await db.ref('chat').push().set({sys:1, kind, ref:msgId, ts:Date.now(), text:lines.join('\n'), by:(IS_RUNNER?'🤖 자동처리':MYNAME)});
+    mref.update({res:lines.join('\n').slice(0,600), resBy:(IS_RUNNER?'🤖 자동처리':MYNAME)}).catch(()=>{});   // v7.03: 결과를 메시지에 붙여 둠 — 말풍선의 ✓를 누르면 바로 보임
 
     // 학습 대기 적재
     if(tot.pending && tot.pending.length){
@@ -3808,8 +4348,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.02';
-const APP_BUILD=702;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.08';
+const APP_BUILD=708;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
