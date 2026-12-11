@@ -706,6 +706,7 @@ let seenHashes=new Set();
 //   스크립트 맨 위에서 선언해야 합니다(아래쪽에 두면 TDZ 경합으로 로드 실패가 납니다).
 let LEARNED={perCustomer:{},global:{}};   // 카톡 은어 → ERP 정식 상품명 (학습사전 시트)
 let ALIASES={};     // 카톡 표현 → 정식 거래처명 (거래처별칭 시트 — 거래처명 고치면 학습)
+var WORKM={};       // [v4.31] 작업기계 학습 (meta/workMachine) — 거래처|상품 → S(육절기)/B(골절기)/X(작업 아님)
 var ERPMAP={};      // [v4.30] 거래처 코드 학습 (회사 고정 db 포함) — 미트/푸드 표시용
 let RECENT={};      // 거래처 → [{item,cnt,last}]  ERP 최근 구매이력 (드라이브 스냅샷)
 let PRODBYCODE={};  // 상품코드 → 상품명 (ERP 코드로 바로 고칠 수 있게)
@@ -916,6 +917,7 @@ async function onSignedIn(u){
   // [v4.27] 최근 45일치만 구독 (전체 구독 = 열 때마다 전체 다운로드 → Firebase 한도 초과 원인).
   //         더 옛 주문이 필요하면 상단 [📜 이전 주문 전체] 버튼.
   const _ordLo=(()=>{ const d=new Date(Date.now()-45*86400000); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
+  try{ db.ref('meta/workMachine').on('value', s=>{ WORKM=s.val()||{}; try{ if(fbReady) renderNote(); }catch(e){} }, ()=>{}); }catch(e){}   // [v4.31]
   try{ db.ref('erpmap').on('value', s=>{ ERPMAP=s.val()||{}; try{ if(fbReady) renderAll(); }catch(e){} }, ()=>{}); }catch(e){}   // [v4.30]
   window.ORD_REF=db.ref('orders').orderByChild('date').startAt(_ordLo);
   db.ref('orders').orderByChild('date').equalTo(null).on('value', s=>{
@@ -2759,6 +2761,104 @@ function renderWork(){
   buildNoteTable(wrap, workDate, true);
 }
 
+/* ========== [v4.31] 🔪 육절기 · 🦴 골절기 작업리스트 ==========
+   - 그날 주문 품목 중 '작업'이 필요한 것만 기계별로 모아, 원료(정식 상품명)끼리 묶어 보여 줍니다.
+   - 분류 순서: ① 사람이 정해 준 것(학습, meta/workMachine) ② 마스터의 작업여부 ③ 품목 글자로 추측
+   - 화면에서 [육][골][✕]를 누르면 그 거래처·상품은 다음부터 그대로 분류됩니다.
+   - 인쇄하면 차량별 노트 뒤에 기계별로 한 장씩 — 이력번호 끝4자리·투입·생산 중량 적는 칸 포함. */
+var WL_ROWS=[];
+function wmKey(client, it){
+  const base=String(it.product || String(it.text||'').replace(/[\d.,]+\s*(kg|키로|킬로|박스|팩|봉|개|근|g|k|b|p|판|마리)?/gi,'')).replace(/\s+/g,'');
+  return ((cliNorm(client)||'x')+'|'+base).replace(/[.#$\/\[\]]/g,'_').slice(0,90);
+}
+function wmSpecRow(client, it){
+  try{ const sk=matchClient(client);
+    return (MASTER[sk]&&MASTER[sk].specs||[]).find(s=>s.product===it.product) || specForItem(sk, it.product||'', it.text||'') || null;
+  }catch(e){ return null; }
+}
+function wmGuess(client, it, row){
+  const raw=String(itemText(it)||''), all=raw+' '+String(it.product||'')+' '+String(row&&row.spec||'');
+  const st=String(row&&row.status||'');
+  const boneName=/뼈|사골|꼬리|우족|통갈비|척갈비|쪽갈비|스페어|백립|빽립|주태|LA\s*갈비|엘에이/i.test(all);
+  const boneWork=/절단|센치|센티|\d\s*cm|큐브|반컷|찜용|갈비찜|골절/i.test(all);
+  const meatWork=/제육|민찌|다짐|불고기|우불|생불|소불|육회|우삼겹|찌개|국거리|카레|잡채|짜장|보쌈|수육|구이|슬라이스|\d\s*mm|\d\s*(미리|밀리)|세절|샤브|대패|오삼|육전|장조림|하루|\d\s*[x×*]\s*\d/i.test(all);
+  if(/원물/.test(st) && !/작업/.test(st)) return '';
+  if(/작업/.test(st)) return (boneName||boneWork)?'B':'S';
+  if(boneWork) return 'B';
+  if(meatWork) return 'S';
+  const box=/박스|box|\d\s*b(?![a-z])|판|마리|덩이|두\b/i.test(raw);
+  const kg=/kg|㎏|키로|킬로|\d\s*k(?![a-z])|\d\s*근|[가-힣]\s*\d+(\.\d+)?\s*$/i.test(raw);
+  if(box && !kg) return '';
+  if(kg) return boneName?'B':'S';
+  return '';
+}
+function wlKg(raw){
+  const t=String(raw||'');
+  const re=/(\d+(?:\.\d+)?)\s*(kg|㎏|키로|킬로|k(?![a-z]))(\s*씩\s*(\d+))?/gi;
+  let m, sum=0, n=0;
+  while((m=re.exec(t))){ sum+=parseFloat(m[1])*(m[4]?parseInt(m[4],10):1); n++; }
+  return n?sum:null;
+}
+function wlSet(i, val){
+  const r=WL_ROWS[i]; if(!r || !db) return;
+  if(val==='auto') db.ref('meta/workMachine/'+r.key).remove().catch(e=>alert('저장 실패: '+e.message));
+  else db.ref('meta/workMachine/'+r.key).set(val).catch(e=>alert('저장 실패: '+e.message));
+}
+function workListHtml(date){
+  const orders=(ordersByDate()[date]||[]);
+  WL_ROWS=[];
+  orders.forEach(o=>{ (o.items||[]).forEach(it=>{
+    const row=wmSpecRow(o.client, it);
+    const key=wmKey(o.client, it);
+    const learned=WORKM[key];
+    const m=learned ? (learned==='X'?'':learned) : wmGuess(o.client, it, row);
+    WL_ROWS.push({key, m, learned:!!learned, veh:normVeh(o.vehicle||'미지정'), client:o.client||'(미지정)', raw:itemText(it),
+      prod:it.product||'', spec:(row&&row.spec)||'', tail:it.prodTail||it.erpTail||'', kg:it.prodKg||'', note:o.note||''});
+  }); });
+  if(!WL_ROWS.length) return '';
+  const vIdx=v=>{ const i=VORDER.indexOf(v); return i<0?99:i; };
+  const btn=(i,val,lab,on,col)=>'<button type="button" onclick="wlSet('+i+',\''+val+'\')" style="border:1px solid '+col+';background:'+(on?col:'#fff')+';color:'+(on?'#fff':col)+';border-radius:5px;padding:2px 7px;font-size:11px;font-weight:800;cursor:pointer;margin-right:2px">'+lab+'</button>';
+  const ctl=(r,i)=>btn(i,'S','육',r.m==='S','#1a4f9c')+btn(i,'B','골',r.m==='B','#8a5a00')+btn(i,'X','✕',false,'#999')
+    +(r.learned?'<span onclick="wlSet('+i+',\'auto\')" title="학습을 지우고 자동 분류로 되돌림" style="cursor:pointer;font-size:10px;color:#1f6b3a;font-weight:800;margin-left:2px">학습됨↺</span>':'<span style="font-size:10px;color:#999;margin-left:2px">추측</span>');
+  const blank='<td style="border-left:1px solid var(--line);min-width:58px">&nbsp;</td>';
+  let html='';
+  [['S','🔪 육절기'],['B','🦴 골절기']].forEach(([mc,title])=>{
+    const rows=WL_ROWS.map((r,i)=>Object.assign({i},r)).filter(r=>r.m===mc);
+    const groups={};
+    rows.forEach(r=>{ const g=r.prod || r.raw.replace(/[\d.,]+\s*(kg|키로|킬로|박스|팩|봉|개|근|g|k|b|p)?/gi,'').trim() || r.raw; (groups[g]=groups[g]||[]).push(r); });
+    const names=Object.keys(groups).sort((a,b)=>a.localeCompare(b,'ko'));
+    html+='<div class="veh-page wl-page"><div class="veh-page-head"><span class="vp-veh">'+title+'</span>'
+      +'<span class="vp-meta">'+date.replace(/-/g,'. ')+' ('+'일월화수목금토'[new Date(date).getDay()]+') 작업리스트 · 원료 '+names.length+'종 · 작업 '+rows.length+'건</span></div>';
+    if(!rows.length){ html+='<div class="empty no-print" style="padding:10px">분류된 작업이 없습니다 — 아래 "작업 아님으로 분류된 품목"에서 [육]/[골]을 눌러 넣을 수 있습니다</div></div>'; return; }
+    html+='<table class="note" style="table-layout:auto"><thead><tr><th style="width:20%">원료 (정식 상품명)</th><th style="width:52px">차량</th><th style="width:15%">거래처</th><th>주문 내용 · 작업스펙</th>'
+      +'<th style="width:62px">이력 끝4</th><th style="width:62px">투입kg</th><th style="width:62px">생산kg</th><th class="no-print" style="width:118px">분류</th></tr></thead><tbody>';
+    names.forEach(g=>{
+      const rs=groups[g].sort((a,b)=>vIdx(a.veh)-vIdx(b.veh) || a.client.localeCompare(b.client,'ko'));
+      const kgs=rs.map(r=>wlKg(r.raw));
+      const sum=kgs.every(x=>x!==null)?kgs.reduce((a,b)=>a+b,0):null;
+      rs.forEach((r,k)=>{
+        html+='<tr>';
+        if(k===0) html+='<td rowspan="'+rs.length+'" style="font-weight:800;vertical-align:top;background:#fafafa">'+esc(g)
+          +'<div style="font-size:11px;font-weight:400;color:#555;margin-top:2px">'+rs.length+'건'+(sum!==null?' · 주문 합계(참고) '+(Math.round(sum*100)/100)+'kg':'')+'</div></td>';
+        html+='<td style="font-family:var(--mono);font-weight:800;text-align:center">'+esc(r.veh)+'</td>'
+          +'<td style="font-weight:700">'+esc(r.client)+'</td>'
+          +'<td style="text-align:left"><b>'+esc(r.raw)+'</b>'+(r.spec?' <span class="spec">'+esc(r.spec)+'</span>':'')+(r.note?' <span style="font-size:11px;color:#8a1c1c">📝 '+esc(r.note)+'</span>':'')+'</td>'
+          +(r.tail?'<td style="border-left:1px solid var(--line);font-family:var(--mono);text-align:center">'+esc(r.tail)+'</td>':blank)
+          +(r.kg?'<td style="border-left:1px solid var(--line);font-family:var(--mono);text-align:center">'+esc(r.kg)+'</td>':blank)
+          +blank
+          +'<td class="no-print" style="white-space:nowrap">'+ctl(r,r.i)+'</td></tr>';
+      });
+    });
+    html+='</tbody></table></div>';
+  });
+  // 화면 전용: 작업 아님으로 분류된 품목 — 빠진 게 있으면 여기서 넣음
+  const rest=WL_ROWS.map((r,i)=>Object.assign({i},r)).filter(r=>!r.m).sort((a,b)=>vIdx(a.veh)-vIdx(b.veh) || a.client.localeCompare(b.client,'ko'));
+  if(rest.length){
+    html+='<details class="no-print" style="margin:10px 0;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff"><summary style="cursor:pointer;font-weight:800">작업 아님(원물 출고)으로 분류된 품목 '+rest.length+'건 — 작업리스트에 넣을 것이 있으면 [육]/[골]</summary>'
+      +'<div style="margin-top:6px">'+rest.map(r=>'<div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px dashed var(--line);font-size:13px"><span style="font-family:var(--mono);font-weight:800;width:48px">'+esc(r.veh)+'</span><span style="width:26%;font-weight:700">'+esc(r.client)+'</span><span style="flex:1"><b>'+esc(r.raw)+'</b>'+(r.prod&&r.prod!==r.raw?' <span style="font-size:11px;color:#1a4f9c">('+esc(r.prod)+')</span>':'')+'</span><span style="white-space:nowrap">'+ctl(r,r.i)+'</span></div>').join('')+'</div></details>';
+  }
+  return html;
+}
 function buildNoteTable(wrap, date, workMode){
   const g={};
   const orders0=(ordersByDate()[date]||[]);
@@ -2915,6 +3015,7 @@ function buildNoteTable(wrap, date, workMode){
       }
     }
   }
+  if(!workMode){ try{ html+=workListHtml(date); }catch(e){ console.warn('workList',e); } }   // [v4.31] 육절기·골절기 작업리스트 (인쇄 시 차량별 노트 뒤에 따로 한 장씩)
   html+='<div class="legend no-print"><span><i style="background:var(--wait-soft)"></i><b>대기</b> 미작업</span>'
       +'<span><i style="background:var(--ok-soft)"></i><b>완료</b> 작업완료(클릭 토글)</span>'
       +'<span><span style="font-size:11px;font-weight:800;color:#1a4f9c;background:#e4edf9;border-radius:4px;padding:1px 5px">⚖15.15kg(1514)</span> 생산 실측(현장 입력) · <span style="font-size:11px;font-weight:800;color:#1f6b3a;background:#e7f2ea;border-radius:4px;padding:1px 5px">15.15kg(1514)</span> 전산 실제값(대조) · <b style="color:#1f6b3a">✔</b> 전산처리 체크됨</span>'
