@@ -2068,6 +2068,14 @@ function switchRoom(id){
   renderVehBar(); renderSetPanel();
   applySideForRoom(); setSide(SIDE);
   if(r.id==='prod' && !IS_RUNNER){ try{ openProd(); }catch(e){} } else { try{ prodLeaveRoom(); }catch(e){} }   // v7.10: 생산 탭 = 채팅 자리에 생산 화면
+  try{ prodIoBar(); }catch(e){}   // v7.15: 입출고 탭 위에 [📦 원료 요청] 바로가기
+}
+function prodIoBar(){
+  let bar=document.getElementById('prodIoBar');
+  if(CUR_ROOM.id!=='io'){ if(bar) bar.style.display='none'; return; }
+  if(!bar){ bar=document.createElement('div'); bar.id='prodIoBar'; bar.style.cssText='padding:6px 8px;background:#fff7e6;border-bottom:1px solid #e6c98a'; const tabs=document.getElementById('roomTabs'); if(tabs) tabs.insertAdjacentElement('afterend',bar); }
+  bar.style.display='block';
+  bar.innerHTML='<button onclick="prodOpenPrep()" style="width:100%;border:1px solid #b35c00;background:#fff;color:#b35c00;border-radius:7px;padding:8px;font-weight:800;font-size:14px;cursor:pointer">📦 2층 원료 요청 보기 · 준비(계근) 입력</button>';
 }
 function renderRoomTabs(){
   const el=document.getElementById('roomTabs'); if(!el) return;
@@ -2626,8 +2634,11 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.13] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.16] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.16: 1층 요청은 두 가지만 — 카트(다음날 작업분) / 박스(해동). 계획 줄 모양 정리(용도·거래처 칸을 한 줄로)
+   v7.15: 📦 원료 요청·준비 — 계획 줄에 [카트/박스/해동] 표시 → 지정한 1층 담당에게 요청(쪽지·알림) → [📦 원료] 탭에서 이력번호·계근 → 다음 날 입력에 자동으로 채움
+   v7.14: 공유한 JPG(계획표·일지)를 구글 드라이브 '생산일지_JPG' 폴더에 자동 보관
    v7.13: 입력 탭 맨 위 '오늘 계획' 목록(진행률) — 줄을 누르면 그 계획으로 입력, 지난번 정식 상품명 자동 채움 · 상품명으로 계획 자동 연결 · 90초마다 자동 새로고침
    v7.12: 계획 탭 — [저장 + JPG로 공유] (일일 생산 계획표 그림)
    v7.11: 일지 = 오전 생산일지 + 생산 마감일지(오전·오후 전부, 나눠서 표시) · 일지에 입력 시간 표시
@@ -2638,7 +2649,7 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
    v7.06: 계산기 [.] 대신 [00.00] 키 — 누르면 소수점 자동(00.00 ↔ 0.00 전환)
    v7.05: 계획 = 품목/수량/단위/스펙 칸 분리 + 누적 자동완성 · 🧮 계산기(박스 수·중량 넘기기) · 📷 이력번호 바코드 스캔 · 이력번호 여러 개 · 일지 JPG 공유 */
 function prodBlankForm(){ return {inName:'', outName:'', outBox:'', outKg:'', memo:'', plan:'', ins:[{lot:'',box:'',kg:''}]}; }
-let PROD={date:'', tab:'in', rows:[], plan:[], hist:[], names:[], planMap:{}, prev:null, busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
+let PROD={date:'', tab:'in', rows:[], plan:[], prep:[], prepEd:{}, hist:[], names:[], planMap:{}, prev:null, busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
 function prodF(){ return (PROD.tab==='edit' && PROD.eform) ? PROD.eform : PROD.form; }   // 지금 화면이 다루는 입력틀 (새 입력 / 수정)
 function prodLS(k,v){ try{ if(v===undefined) return localStorage.getItem('prod_'+k)||''; localStorage.setItem('prod_'+k,v); }catch(e){ return ''; } }
 function prodInRoom(){ try{ return typeof CUR_ROOM!=='undefined' && CUR_ROOM.id==='prod'; }catch(e){ return false; } }
@@ -2663,7 +2674,7 @@ function prodOldChat(){ PROD.keepRoom=true; prodEmbed(false); document.getElemen
 async function prodLoad(){
   PROD.busy=true; prodRender();
   try{ const r=await gsCall('prodList',{date:PROD.date},{timeout:40000});
-    if(r&&r.ok){ PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prev=r.prev||null; if(!PROD.planDirty) PROD.planEd=null; }
+    if(r&&r.ok){ PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prep=r.prep||[]; PROD.prev=r.prev||null; if(!PROD.planDirty) PROD.planEd=null; }
     else throw new Error((r&&r.error)||'응답 없음');
   }catch(e){ toast('생산 내역을 불러오지 못했습니다: '+(e.message||e)+' (Apps Script 새 버전 배포 확인)', 5000); }
   PROD.busy=false; prodRender();
@@ -2695,7 +2706,7 @@ function prodGroups(rows){
       memo:g.rows.map(x=>x.memo).filter(Boolean).join(' / ')};
   }).map(g=>{ g.yieldPct=(g.inKg>0&&g.outKg>0)?prodR2(g.outKg/g.inKg*100):''; return g; });
 }
-function prodTabBtn(id,lab){ return '<button onclick="PROD.tab=\''+id+'\';prodRender()" style="flex:1;padding:9px 4px;border:none;border-bottom:3px solid '+(PROD.tab===id?'#1a4f9c':'transparent')+';background:none;font-weight:800;font-size:14px;color:'+(PROD.tab===id?'#1a4f9c':'#666')+';cursor:pointer">'+lab+'</button>'; }
+function prodTabBtn(id,lab){ return '<button onclick="PROD.tab=\''+id+'\';prodRender()" style="flex:1;white-space:nowrap;padding:9px 2px;border:none;border-bottom:3px solid '+(PROD.tab===id?'#1a4f9c':'transparent')+';background:none;font-weight:800;font-size:13px;color:'+(PROD.tab===id?'#1a4f9c':'#666')+';cursor:pointer">'+lab+'</button>'; }
 function prodRender(){
   const box=document.getElementById('prodBox'); if(!box) return;
   prodSugHook(box);
@@ -2703,8 +2714,8 @@ function prodRender(){
     +'<input type="date" value="'+esc(PROD.date)+'" onchange="PROD.date=this.value||todayStr();PROD.report=\'\';PROD.planEd=null;PROD.planDirty=false;PROD.eform=null;prodLoad()" style="font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:6px">'
     +(PROD.busy?'<span style="font-size:12px;color:#888">불러오는 중…</span>':'<button onclick="prodLoad()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer">↻</button>')
     +'<span style="flex:1"></span>'+(box.parentNode&&box.parentNode.classList.contains('embed')?'':'<button onclick="closeProd()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button>')+'</div>'
-    +'<div style="display:flex;border-bottom:1px solid var(--line);margin-bottom:10px">'+prodTabBtn('plan','📋 계획')+prodTabBtn('in','📝 입력')+prodTabBtn('edit','✏ 수정')+prodTabBtn('log','📄 일지')+'</div>';
-  h+=(PROD.tab==='in')?prodFormHtml(false):(PROD.tab==='plan')?prodPlanHtml():(PROD.tab==='edit')?prodEditHtml():prodLogHtml();
+    +'<div style="display:flex;border-bottom:1px solid var(--line);margin-bottom:10px">'+prodTabBtn('plan','📋 계획')+prodTabBtn('prep','📦 원료')+prodTabBtn('in','📝 입력')+prodTabBtn('edit','✏ 수정')+prodTabBtn('log','📄 일지')+'</div>';
+  h+=(PROD.tab==='in')?prodFormHtml(false):(PROD.tab==='plan')?prodPlanHtml():(PROD.tab==='edit')?prodEditHtml():(PROD.tab==='prep')?prodPrepHtml():prodLogHtml();
   const st=box.scrollTop; box.innerHTML=h; box.scrollTop=st;
 }
 const PROD_IN='width:100%;box-sizing:border-box;font-size:16px;padding:9px 8px;border:1px solid var(--line);border-radius:7px;background:#fff';
@@ -2730,6 +2741,7 @@ function prodFormHtml(edit){
       +'<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:6px">'+prodField('이력번호'+(f.ins.length>1?' '+(i+1):''),prodInp('ins.'+i+'.lot',x.lot,'inputmode="numeric" placeholder="[📷 스캔]을 눌러 바코드를 찍으세요"'),3)
         +'<button type="button" onclick="prodScan('+i+')" style="'+PROD_BTN+';padding:9px 10px;font-size:14px;white-space:nowrap">📷 스캔</button>'
         +(f.ins.length>1?'<button type="button" onclick="prodInsDel('+i+')" title="이 이력번호 줄 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:7px;padding:9px 10px;cursor:pointer">✕</button>':'')+'</div>'
+      +(i===0&&f._insFromPrep?'<div style="font-size:11.5px;color:#1f6b3a;font-weight:800;margin:-2px 0 6px">📦 1층에서 준비(계근)한 값이 들어와 있습니다. 실제와 다르면 고치세요.</div>':'')
       +(i===0?'<div style="font-size:11px;color:#777;margin:-2px 0 6px">※ <b>[📷 스캔]</b>을 누르고 박스 라벨의 바코드를 비추면 이력번호가 자동으로 들어갑니다. (바코드가 안 찍힐 때만 직접 입력)</div>':'')
       +'<div style="display:flex;gap:6px;align-items:flex-end">'+prodField('투입 박스',prodInp('ins.'+i+'.box',x.box,'inputmode="decimal"'))+prodField('투입 kg',prodInp('ins.'+i+'.kg',x.kg,'inputmode="decimal" placeholder="53.33"'),2)
         +'<button type="button" onclick="prodCalcOpen(\'in\','+i+')" title="계산기 — 박스마다 중량을 더해서 박스 수·합계를 넘김" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>'
@@ -2758,6 +2770,12 @@ function prodSetShift(v){ if(PROD.tab==='edit'&&PROD.eform) PROD.eform.shift=v; 
 function prodPickPlan(name){
   const f=prodF(); f.plan=name; f._planAuto=false; f._noPlan=!name;
   if(PROD.tab==='in'){ const known=name?(PROD.planMap[name]||''):''; if(name && (!f.inName || f._nameFromPlan)){ f.inName=known; f._nameFromPlan=true; } if(!name && f._nameFromPlan){ f.inName=''; f._nameFromPlan=false; } }
+  if(PROD.tab==='in' && name){ const blank=f.ins.every(x=>!x.lot&&!x.box&&!x.kg) || f._insFromPrep;
+    const pl=PROD.plan.find(p=>p.name===name && (!p.machine||p.machine===prodMachine())); const ps=pl?prodPrepOf(pl.machine,pl.name):[];
+    const used=PROD.rows.some(r=>r.plan===name && r.machine===prodMachine());
+    if(blank && ps.length && !used){ f.ins=ps.map(x=>({lot:String(x.lot||''), box:x.box===''?'':String(x.box), kg:x.kg===''?'':String(x.kg)})); f._insFromPrep=true; }
+    else if(f._insFromPrep && !ps.length){ f.ins=[{lot:'',box:'',kg:''}]; f._insFromPrep=false; } }
+  if(PROD.tab==='in' && !name && f._insFromPrep){ f.ins=[{lot:'',box:'',kg:''}]; f._insFromPrep=false; }
   prodRender();
   if(PROD.tab==='in' && name && !f.inName){ const el=document.querySelector('#prodBox input[data-sug="name"]'); if(el){ try{ el.focus(); }catch(e){} } }
 }
@@ -2772,7 +2790,7 @@ function prodPlanMatchLv(planName,row){
   return (prodSubK(a,bi)||prodSubK(a,bo))?1:0;
 }
 function prodPlanProgress(mc){
-  const plans=PROD.plan.filter(p=>!p.machine||p.machine===mc).map(p=>({p, rows:[]}));
+  const plans=PROD.plan.filter(p=>(!p.machine||p.machine===mc) && !prodIsThaw(p.req)).map(p=>({p, rows:[]}));   // 박스(해동) 요청 줄은 그날 작업 계획이 아님
   const rows=PROD.rows.filter(r=>r.machine===mc); const used=new Set();
   [3,2,1].forEach(lv=>rows.forEach((r,i)=>{ if(used.has(i)) return; const it=plans.find(x=>prodPlanMatchLv(x.p.name,r)===lv); if(it){ it.rows.push(r); used.add(i); } }));
   return plans.map(x=>{ const inKg=prodSum(x.rows,'inKg'), inBox=prodSum(x.rows,'inBox'), isBox=x.p.unit==='B', q=prodNum(x.p.qty);
@@ -2786,7 +2804,7 @@ function prodPlanListHtml(mc,f){
   h+=list.map(x=>{ const p=x.p, on=f.plan===p.name, done=x.rate!==null&&x.rate>=0.95;
     const prog=!x.n?'<span style="color:#999">아직 없음</span>':('투입 '+(x.isBox&&x.inBox?x.inBox+'박스 · ':'')+x.inKg+'kg'+(x.rate!==null?' <b style="color:'+(done?'#1f6b3a':'#b35c00')+'">('+Math.round(x.rate*100)+'%)'+(done?' ✅':'')+'</b>':''));
     return '<div onclick=\'prodPickPlan('+esc(JSON.stringify(p.name))+')\' style="display:flex;gap:8px;align-items:center;padding:8px 9px;margin-bottom:4px;border-radius:7px;cursor:pointer;border:2px solid '+(on?'#1a4f9c':'#dfe6f1')+';background:'+(on?'#1a4f9c':'#fff')+';color:'+(on?'#fff':'#222')+'">'
-      +'<span style="flex:1;min-width:0"><b style="font-size:15px">'+esc(p.name)+'</b> <span style="font-size:13px">'+esc(String(p.qty))+(p.unit==='B'?'박스':p.unit==='K'?'kg':esc(p.unit))+'</span>'+(p.spec?'<br><span style="font-size:11.5px;opacity:.85">'+esc(p.spec)+'</span>':'')+'</span>'
+      +'<span style="flex:1;min-width:0"><b style="font-size:15px">'+esc(p.name)+'</b> <span style="font-size:13px">'+esc(String(p.qty))+(p.unit==='B'?'박스':p.unit==='K'?'kg':esc(p.unit))+'</span>'+(p.spec?'<br><span style="font-size:11.5px;opacity:.85">'+esc(p.spec)+'</span>':'')+(function(){ const ps=prodPrepOf(p.machine,p.name); return ps.length?'<br><span style="font-size:11.5px;font-weight:800;'+(on?'':'color:#1f6b3a')+'">📦 1층 준비됨 '+esc(prodPrepSummary(ps))+'</span>':(p.req?'<br><span style="font-size:11.5px;'+(on?'':'color:#b35c00')+'">📦 카트 요청 — 아직 준비 전</span>':''); })()+'</span>'
       +'<span style="font-size:12px;text-align:right;white-space:nowrap;'+(on?'':'color:#444')+'">'+(on?prog.replace(/color:#[0-9a-f]{3,6}/g,'color:#fff'):prog)+'</span></div>'; }).join('');
   const none=!f.plan && f._noPlan;
   h+='<div onclick="prodPickPlan(\'\')" style="padding:8px 9px;border-radius:7px;cursor:pointer;border:2px dashed '+(none?'#1a4f9c':'#b9c4d6')+';background:'+(none?'#e4edf9':'#fff')+';font-weight:800;font-size:13.5px;color:#1a4f9c">＋ 계획에 없는 작업 (배송 주문·추가 작업 등)</div></div>';
@@ -2823,7 +2841,7 @@ function prodEditHtml(){
   });
   return h;
 }
-function prodDateStep(n){ const d=new Date(PROD.date+'T12:00:00'); d.setDate(d.getDate()+n); const p=x=>String(x).padStart(2,'0'); PROD.date=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); PROD.eform=null; PROD.report=''; PROD.planEd=null; PROD.planDirty=false; prodLoad(); }
+function prodDateStep(n){ PROD.prepEd={}; const d=new Date(PROD.date+'T12:00:00'); d.setDate(d.getDate()+n); const p=x=>String(x).padStart(2,'0'); PROD.date=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); PROD.eform=null; PROD.report=''; PROD.planEd=null; PROD.planDirty=false; prodLoad(); }
 function prodEditOpen(key){
   const g=prodGroups(PROD.rows).find(x=>x.key===key); if(!g){ toast('그 건을 찾지 못했습니다 — ↻ 새로고침 해 주세요'); return; }
   const f0=g.rows[0], outRow=g.rows.find(r=>prodNum(r.outKg)||prodNum(r.outBox))||f0;
@@ -2920,10 +2938,11 @@ let PCALC={type:'in', i:0, cur:'', mul:null, tape:[]};
 let PCALC_MODE=0;   // [00.00] 키: 0=꺼짐(정수만) · 2=00.00(정수 2자리 뒤 소수점 자동) · 1=0.00(정수 1자리 뒤 소수점 자동)
 function prodCalcFmt(d){ if(!PCALC_MODE) return d; const n=PCALC_MODE; d=d.slice(0,n+2); return d.length<n?d:(d.slice(0,n)+'.'+d.slice(n)); }
 function prodCalcDigits(){ return PCALC.cur.replace('.',''); }
-function prodCalcTarget(){ return PCALC.type==='out'?prodF():prodF().ins[PCALC.i]; }
-function prodCalcOpen(type,i){
-  const F=prodF(); const t=(type==='out')?F:F.ins[i]; if(!t) return;
-  PCALC={type, i, cur:'', mul:null, tape:(type==='out'?(F._tapeOut||[]):(t._tape||[])).slice()};
+function prodLines(k){ if(k===undefined||k===null) return prodF().ins; const e=prodPrepEdOf(k); return e?e.ins:[]; }
+function prodCalcTarget(){ return PCALC.type==='out'?prodF():prodLines(PCALC.k)[PCALC.i]; }
+function prodCalcOpen(type,i,k){
+  const F=prodF(); const t=(type==='out')?F:prodLines(k)[i]; if(!t) return;
+  PCALC={type, i, k, cur:'', mul:null, tape:(type==='out'?(F._tapeOut||[]):(t._tape||[])).slice()};
   let el=document.getElementById('prodCalc');
   if(!el){ el=document.createElement('div'); el.id='prodCalc'; el.style.cssText='position:fixed;inset:0;z-index:420;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center'; document.body.appendChild(el); }
   el.style.display='flex'; prodCalcRender();
@@ -2980,7 +2999,7 @@ function prodCalcSend(){
   const t=prodCalcTotal(); if(!PCALC.tape.length){ alert('넘길 내용이 없습니다 — 중량을 누르고 [+]를 누르세요'); prodCalcRender(); return; }
   const F=prodF();
   if(PCALC.type==='out'){ F.outBox=String(t.box||''); F.outKg=String(t.kg); F._tapeOut=PCALC.tape.slice(); }
-  else{ const x=F.ins[PCALC.i]; if(x){ x.box=String(t.box||''); x.kg=String(t.kg); x._tape=PCALC.tape.slice(); } }
+  else{ const x=prodLines(PCALC.k)[PCALC.i]; if(x){ x.box=String(t.box||''); x.kg=String(t.kg); x._tape=PCALC.tape.slice(); } }
   prodCalcClose(); prodRender(); toast('🧮 박스 '+t.box+' · '+t.kg+'kg 넘겼습니다');
 }
 
@@ -2993,8 +3012,8 @@ function prodLotFromCode(raw){
   const all=raw.replace(/\D/g,'');
   return all||raw;
 }
-async function prodScan(i){
-  PSCAN.i=i;
+async function prodScan(i,k){
+  PSCAN.i=i; PSCAN.k=k;
   let el=document.getElementById('prodScanBg');
   if(!el){ el=document.createElement('div'); el.id='prodScanBg'; el.style.cssText='position:fixed;inset:0;z-index:430;background:#000;display:flex;flex-direction:column'; document.body.appendChild(el); }
   el.style.display='flex';
@@ -3002,7 +3021,7 @@ async function prodScan(i){
     +'<div style="flex:1;position:relative;overflow:hidden"><video id="prodScanV" playsinline muted style="width:100%;height:100%;object-fit:cover"></video><div id="prodScanH5" style="position:absolute;inset:0"></div><div style="position:absolute;left:8%;right:8%;top:38%;height:24%;border:3px solid #00e676;border-radius:10px;pointer-events:none"></div></div>'
     +'<div id="prodScanMsg" style="color:#ccc;padding:10px 14px;font-size:13px">카메라를 켜는 중…</div>';
   const msg=t=>{ const m=document.getElementById('prodScanMsg'); if(m) m.textContent=t; };
-  const done=raw=>{ const lot=prodLotFromCode(raw); const x=prodF().ins[PSCAN.i]; if(x) x.lot=lot; prodScanClose(); prodRender(); toast('📷 이력번호 '+lot); try{ navigator.vibrate&&navigator.vibrate(80); }catch(e){} };
+  const done=raw=>{ const lot=prodLotFromCode(raw); const x=prodLines(PSCAN.k)[PSCAN.i]; if(x) x.lot=lot; prodScanClose(); prodRender(); toast('📷 이력번호 '+lot); try{ navigator.vibrate&&navigator.vibrate(80); }catch(e){} };
   try{
     if('BarcodeDetector' in window){
       const det=new BarcodeDetector({formats:['code_128','itf','ean_13','code_39','qr_code','data_matrix']});
@@ -3030,7 +3049,7 @@ function prodScanClose(){
 /* ----- 📋 계획: 품목 / 수량 / 단위 / 스펙 칸 분리 + 쌓인 계획에서 자동완성 ----- */
 function prodPlanEd(){
   if(!PROD.planEd){ PROD.planEd={'육절기':[], '골절기':[]};
-    PROD.plan.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||''}); });
+    PROD.plan.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||'', req:p.req||''}); });
     ['육절기','골절기'].forEach(mc=>{ if(!PROD.planEd[mc].length) PROD.planEd[mc].push({name:'',qty:'',unit:'K',spec:''}); }); }
   return PROD.planEd;
 }
@@ -3040,12 +3059,13 @@ function prodPlanName(mc,i,v){   // 품목을 고르면 지난번에 쓴 단위�
   const h=PROD.hist.find(x=>x.name===v && x.machine===mc) || PROD.hist.find(x=>x.name===v);
   if(h){ let ch=false; if(!r.spec && h.spec){ r.spec=h.spec; ch=true; } if(h.unit && r.unit!==h.unit && !r.qty){ r.unit=h.unit; ch=true; } if(ch) prodRender(); }
 }
-function prodPlanAdd(mc,h){ const ed=prodPlanEd()[mc]; const row=h?{name:h.name, qty:h.qty===''?'':String(h.qty), unit:h.unit||'K', spec:h.spec||''}:{name:'',qty:'',unit:'K',spec:''};
+function prodPlanAdd(mc,h){ const ed=prodPlanEd()[mc]; const row=h?{name:h.name, qty:h.qty===''?'':String(h.qty), unit:h.unit||'K', spec:h.spec||'', req:h.req||''}:{name:'',qty:'',unit:'K',spec:'',req:''};
   const blank=ed.findIndex(r=>!r.name&&!r.qty&&!r.spec); if(h && blank>=0) ed[blank]=row; else ed.push(row); PROD.planDirty=true; prodRender(); }
 function prodPlanDel(mc,i){ const ed=prodPlanEd()[mc]; ed.splice(i,1); if(!ed.length) ed.push({name:'',qty:'',unit:'K',spec:''}); PROD.planDirty=true; prodRender(); }
+function prodPlanReq(mc,i,v){ const r=prodPlanEd()[mc][i]; if(!r) return; const cur=prodIsThaw(r.req)?'박스':r.req; r.req=(cur===v)?'':v; PROD.planDirty=true; prodRender(); }
 function prodPlanUnit(mc,i){ const r=prodPlanEd()[mc][i]; if(!r) return; r.unit=(r.unit==='K')?'B':'K'; PROD.planDirty=true; prodRender(); }
 function prodPlanPrev(){ if(!PROD.prev) return; if(PROD.planDirty && !confirm('지금 적은 내용을 지우고 '+PROD.prev.date+' 계획을 불러올까요?')) return;
-  PROD.planEd={'육절기':[], '골절기':[]}; PROD.prev.items.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||''}); });
+  PROD.planEd={'육절기':[], '골절기':[]}; PROD.prev.items.forEach(p=>{ (PROD.planEd[p.machine]||PROD.planEd['육절기']).push({name:p.name, qty:p.qty===''?'':String(p.qty), unit:p.unit||'K', spec:p.spec||'', req:p.req||''}); });
   ['육절기','골절기'].forEach(mc=>{ if(!PROD.planEd[mc].length) PROD.planEd[mc].push({name:'',qty:'',unit:'K',spec:''}); }); PROD.planDirty=true; prodRender(); toast(PROD.prev.date+' 계획을 불러왔습니다 — 수량을 고치고 저장하세요'); }
 function prodPlanHtml(){
   const ed=prodPlanEd();
@@ -3057,27 +3077,36 @@ function prodPlanHtml(){
   ['육절기','골절기'].forEach(mc=>{
     const chips=PROD.hist.filter(x=>x.machine===mc && !ed[mc].some(r=>r.name===x.name)).slice(0,14);
     h+='<div style="font-weight:800;margin:10px 0 4px">'+(mc==='육절기'?'🔪':'🦴')+' '+mc+'</div>';
-    if(chips.length) h+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">'+chips.map(c=>'<button type="button" onclick=\'prodPlanAdd("'+mc+'",'+esc(JSON.stringify({name:c.name,qty:c.qty,unit:c.unit,spec:c.spec}))+')\' style="border:1px solid var(--line);background:#f1f5fb;border-radius:14px;padding:4px 10px;font-size:12.5px;cursor:pointer">＋ '+esc(c.name)+'</button>').join('')+'</div>';
-    h+='<div style="display:flex;gap:4px;font-size:10.5px;font-weight:800;color:#555;margin-bottom:2px"><span style="flex:3">품목</span><span style="flex:1.6">수량</span><span style="width:44px;text-align:center">단위</span><span style="flex:3">스펙 · 용도</span><span style="width:30px"></span></div>';
+    if(chips.length) h+='<div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px">'+chips.map(c=>'<button type="button" onclick=\'prodPlanAdd("'+mc+'",'+esc(JSON.stringify({name:c.name,qty:c.qty,unit:c.unit,spec:c.spec,req:c.req||''}))+')\' style="border:1px solid var(--line);background:#f1f5fb;border-radius:14px;padding:4px 10px;font-size:12.5px;cursor:pointer">＋ '+esc(c.name)+'</button>').join('')+'</div>';
     ed[mc].forEach((r,i)=>{
       const st='box-sizing:border-box;font-size:15px;padding:8px 6px;border:1px solid var(--line);border-radius:6px;min-width:0;background:#fff';
-      h+='<div style="display:flex;gap:4px;margin-bottom:4px">'
-        + '<input value="'+esc(r.name)+'" data-sug="plan" data-mc="'+mc+'" autocomplete="off" placeholder="품목 (초성 가능)" oninput="prodPlanSetF(\''+mc+'\','+i+',\'name\',this.value)" onchange="prodPlanName(\''+mc+'\','+i+',this.value)" style="'+st+';flex:3">'
-        +'<input value="'+esc(r.qty)+'" inputmode="decimal" placeholder="650" oninput="prodPlanSetF(\''+mc+'\','+i+',\'qty\',this.value)" style="'+st+';flex:1.6;text-align:right">'
-        +'<button type="button" onclick="prodPlanUnit(\''+mc+'\','+i+')" title="누르면 kg ↔ 박스" style="width:44px;border:1px solid #1a4f9c;background:'+(r.unit==='B'?'#8a5a00':'#1a4f9c')+';color:#fff;border-radius:6px;font-weight:800;font-size:12px;cursor:pointer">'+(r.unit==='B'?'박스':'kg')+'</button>'
-        +'<input value="'+esc(r.spec)+'" list="planSpecDL" placeholder="1cm, 4mm / N 8mm" oninput="prodPlanSetF(\''+mc+'\','+i+',\'spec\',this.value)" style="'+st+';flex:3">'
-        +'<button type="button" onclick="prodPlanDel(\''+mc+'\','+i+')" style="width:30px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;cursor:pointer">✕</button></div>';
+      const cur=prodIsThaw(r.req)?'박스':r.req;
+      const rq=(v,col)=>'<button type="button" onclick="prodPlanReq(\''+mc+'\','+i+',\''+v+'\')" style="flex:1;border:1px solid '+col+';background:'+(cur===v?col:'#fff')+';color:'+(cur===v?'#fff':col)+';border-radius:6px;padding:7px 4px;font-weight:800;font-size:12.5px;cursor:pointer;white-space:nowrap">'+prodReqLabel(v)+'</button>';
+      const cap=t=>'<span style="display:block;font-size:10.5px;font-weight:800;color:#667;margin-bottom:2px">'+t+'</span>';
+      h+='<div style="border:1px solid #dfe5ee;border-radius:8px;padding:8px;margin-bottom:7px;background:#fafbfd">'
+        +'<div style="display:flex;gap:5px;align-items:flex-end;margin-bottom:6px">'
+          +'<label style="flex:3;min-width:0">'+cap('품목')+'<input value="'+esc(r.name)+'" data-sug="plan" data-mc="'+mc+'" autocomplete="off" placeholder="초성 가능 (ㅁㅈㅈ)" oninput="prodPlanSetF(\''+mc+'\','+i+',\'name\',this.value)" onchange="prodPlanName(\''+mc+'\','+i+',this.value)" style="'+st+';width:100%"></label>'
+          +'<label style="flex:1.5;min-width:0">'+cap('수량')+'<input value="'+esc(r.qty)+'" inputmode="decimal" placeholder="650" oninput="prodPlanSetF(\''+mc+'\','+i+',\'qty\',this.value)" style="'+st+';width:100%;text-align:right"></label>'
+          +'<button type="button" onclick="prodPlanUnit(\''+mc+'\','+i+')" title="누르면 kg ↔ 박스" style="width:48px;height:37px;border:1px solid #1a4f9c;background:'+(r.unit==='B'?'#8a5a00':'#1a4f9c')+';color:#fff;border-radius:6px;font-weight:800;font-size:12px;cursor:pointer">'+(r.unit==='B'?'박스':'kg')+'</button>'
+          +'<button type="button" onclick="prodPlanDel(\''+mc+'\','+i+')" title="이 줄 지우기" style="width:34px;height:37px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;cursor:pointer">✕</button></div>'
+        +'<label style="display:block;margin-bottom:6px">'+cap('스펙 · 용도 · 거래처')+'<input value="'+esc(r.spec)+'" list="planSpecDL" placeholder="예: 1cm, 4mm / N 8mm / 소들녘" oninput="prodPlanSetF(\''+mc+'\','+i+',\'spec\',this.value)" style="'+st+';width:100%;font-size:14px"></label>'
+        +'<div style="display:flex;gap:5px;align-items:center"><span style="font-size:10.5px;font-weight:800;color:#667;white-space:nowrap">1층 요청</span>'+rq('카트','#1a4f9c')+rq('박스','#8a5a00')+'</div></div>';
     });
     h+='<button type="button" onclick="prodPlanAdd(\''+mc+'\')" style="width:100%;padding:7px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer">＋ 줄 추가</button>';
   });
   h+='<div style="display:flex;gap:6px;margin-top:14px"><button onclick="prodPlanSave(this)" style="flex:1;padding:13px 6px;border:none;border-radius:8px;background:#1a4f9c;color:#fff;font-size:15px;font-weight:800;cursor:pointer">💾 계획 저장</button>'
     +'<button onclick="prodPlanShare(this)" style="flex:1;padding:13px 6px;border:2px solid #1a4f9c;border-radius:8px;background:#fff;color:#1a4f9c;font-size:15px;font-weight:800;cursor:pointer">📤 저장 + JPG로 공유</button></div>'
     +'<div style="font-size:11px;color:#777;margin-top:4px">※ [저장 + JPG로 공유]를 누르면 계획을 저장하고, 계획표 그림을 카카오톡 등으로 보낼 수 있는 공유 창이 뜹니다.</div>';
+  const nReq=[].concat(ed['육절기'],ed['골절기']).filter(r=>r.name&&r.req).length;
+  h+='<div style="border:1px solid #c9d6ea;border-radius:8px;background:#f4f8fe;padding:10px;margin-top:14px"><b style="font-size:14px;color:#1a4f9c">📦 1층에 원료 요청</b>'
+    +'<div style="font-size:12px;color:#555;margin:4px 0 8px">내일 작업분이면 맨 위 날짜를 <b>내일</b>로 바꾸고 계획을 적은 뒤, 줄마다 <b>카트 (다음날 작업분)</b> — 박스를 까서 카트에 올리고 계근 / <b>박스 (해동)</b> — 미리 꺼내 해동만(그날 작업 계획·실적 비교에서는 빠짐) 중 하나를 누르세요.</div>'
+    +'<div style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:8px"><span style="flex:1">받는 사람: <b>'+(esc(prodReqNames())||'<span style="color:#b23b32">지정 안 됨</span>')+'</b></span><button onclick="prodReqPick()" style="'+PROD_BTN+';padding:6px 10px;font-size:12.5px">👥 지정</button></div>'
+    +'<button onclick="prodReqSend(this)" style="width:100%;padding:12px;border:none;border-radius:8px;background:'+(nReq?'#b35c00':'#c9c9c9')+';color:#fff;font-size:15px;font-weight:800;cursor:pointer">📣 저장 + 1층에 요청 보내기 ('+nReq+'건)</button></div>';
   return h;
 }
 function prodPlanItems(){
   const ed=prodPlanEd(); const items=[];
-  ['육절기','골절기'].forEach(mc=>ed[mc].forEach(r=>{ const name=String(r.name||'').trim(); if(!name) return; const q=parseFloat(String(r.qty).replace(/,/g,'')); items.push({machine:mc, name, qty:isFinite(q)?q:'', unit:r.unit||'K', spec:String(r.spec||'').trim()}); }));
+  ['육절기','골절기'].forEach(mc=>ed[mc].forEach(r=>{ const name=String(r.name||'').trim(); if(!name) return; const q=parseFloat(String(r.qty).replace(/,/g,'')); items.push({machine:mc, name, qty:isFinite(q)?q:'', unit:r.unit||'K', spec:String(r.spec||'').trim(), req:r.req||''}); }));
   return items;
 }
 function prodPlanCheck(items){
@@ -3098,7 +3127,7 @@ function prodPlanCanvas(items){
   const cv=document.createElement('canvas'); let ctx=cv.getContext('2d');
   const wrap=(t,w,font)=>{ ctx.font=font; const out=[]; let line=''; for(const ch of String(t||'')){ if(ctx.measureText(line+ch).width>w && line){ out.push(line); line=ch; } else line+=ch; } out.push(line); return out; };
   const f1='bold 34px '+F, f2='30px '+F, LH=44, PAD=12;
-  const secs=[['육절기','육절기'],['골절기','골절기']].map(([mc,t])=>({title:t, rows:items.filter(x=>x.machine===mc).map(x=>{ const c0=wrap(x.name,cols[0]-2*PAD,f1), c2=wrap(x.spec,cols[2]-2*PAD,f2); return {x,c0,c2,h:Math.max(c0.length,c2.length,1)*LH+2*PAD}; })})).filter(s=>s.rows.length);
+  const secs=[['육절기','육절기'],['골절기','골절기']].map(([mc,t])=>({title:t, rows:items.filter(x=>x.machine===mc).map(x=>{ const c0=wrap(x.name,cols[0]-2*PAD,f1), c2=wrap((x.req?'['+(prodIsThaw(x.req)?'박스·해동':'카트')+'] ':'')+x.spec,cols[2]-2*PAD,f2); return {x,c0,c2,h:Math.max(c0.length,c2.length,1)*LH+2*PAD}; })})).filter(s=>s.rows.length);
   let H=M+96+20+20; secs.forEach(s=>{ H+=56+54; s.rows.forEach(r=>H+=r.h); H+=24; }); H+=M;
   cv.width=W; cv.height=H; ctx=cv.getContext('2d');
   ctx.fillStyle='#fff'; ctx.fillRect(0,0,W,H); ctx.strokeStyle='#222'; ctx.fillStyle='#111'; ctx.textBaseline='middle';
@@ -3118,7 +3147,20 @@ function prodPlanCanvas(items){
   });
   return cv;
 }
+/* 공유한 그림을 드라이브에도 보관 (사진 서버의 '생산일지_JPG' 폴더). 같은 내용을 연달아 공유하면 한 번만 올림. 실패해도 공유는 그대로 진행 */
+let PROD_JPG_SAVED={};
+async function prodSaveJpg(blob,name){
+  try{
+    if(typeof photoUpload!=='function') return;
+    const key=name+'|'+blob.size; if(PROD_JPG_SAVED[key]) return; PROD_JPG_SAVED[key]=1;
+    const b64=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=()=>rej(new Error('read')); r.readAsDataURL(blob); });
+    const now=new Date(); const hm=String(now.getHours()).padStart(2,'0')+String(now.getMinutes()).padStart(2,'0');
+    await photoUpload(b64, name.replace(/\.jpg$/,'')+'_'+hm+'.jpg', '', '생산일지_JPG');
+    toast('🗂 드라이브(생산일지_JPG)에도 보관했습니다', 2500);
+  }catch(e){ try{ delete PROD_JPG_SAVED[name+'|'+blob.size]; }catch(_){} console.warn('jpg save',e); }
+}
 async function prodShareBlob(blob,name,title){
+  prodSaveJpg(blob,name);                      // 기다리지 않음 — 공유 창이 먼저 떠야 함
   const file=new File([blob],name,{type:'image/jpeg'});
   if(navigator.canShare && navigator.canShare({files:[file]})){ await navigator.share({files:[file], title}); }
   else{ const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); toast('이 기기는 바로 공유가 안 되어 JPG 파일로 저장했습니다 — 카톡에서 파일을 첨부하세요', 5000); }
@@ -3130,13 +3172,115 @@ async function prodPlanShare(btn){
   const saving=prodPlanSend(items).then(r=>({ok:true,r}),e=>({ok:false,e}));      // 저장은 동시에 진행 (공유 창은 누른 직후에 떠야 해서 먼저 띄움)
   let shareErr=null;
   try{ const blob=await new Promise((res,rej)=>{ try{ prodPlanCanvas(items).toBlob(b=>b?res(b):rej(new Error('이미지를 만들지 못했습니다')),'image/jpeg',0.92); }catch(e){ rej(e); } });
-    await prodShareBlob(blob,'생산계획_'+PROD.date+'.jpg',PROD.date+' 일일 생산 계획');
+    await prodShareBlob(blob,PROD.date+'_생산계획.jpg',PROD.date+' 일일 생산 계획');
   }catch(e){ if(!(e&&e.name==='AbortError')) shareErr=e; }
   const sv=await saving;
   if(sv.ok){ toast('📋 계획 '+sv.r.count+'건 저장'); PROD.planDirty=false; PROD.planEd=null; await prodLoad(); }
   else{ alert('계획 저장 실패: '+(sv.e.message||sv.e)+'\n\n(그림은 공유됐더라도 시트에는 저장되지 않았습니다. [계획 저장]을 다시 눌러 주세요)'); btn.disabled=false; btn.textContent=t; }
   if(shareErr) alert('공유 실패: '+(shareErr.message||shareErr));
 }
+
+/* ----- 📦 원료 요청 · 준비: 2층이 계획 줄에 [카트/박스/해동]을 표시해 1층에 요청 → 1층이 이력번호·계근 입력 → 다음 날 입력 화면에 자동으로 채워짐 ----- */
+const PROD_REQS=['','카트','박스'];          // 카트 = 다음날 작업분(계획) · 박스 = 해동(미리 꺼내 둠, 그날 작업 계획 아님)
+function prodIsThaw(req){ return req==='박스' || req==='해동'; }   // '해동'은 v7.15에서 저장된 옛 값
+function prodReqLabel(req){ return req==='카트'?'카트 (다음날 작업분)':prodIsThaw(req)?'박스 (해동)':''; }
+let PROD_REQ_TO={};          // meta/prodReqTo = {uid:true} — 요청을 받는 사람(1층 담당)
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t); db.ref('meta/prodReqTo').on('value', s=>{ PROD_REQ_TO=s.val()||{}; try{ if(PROD.tab==='plan') prodRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>90) clearInterval(t); }, 1000); })();
+function prodReqUids(){ return Object.keys(PROD_REQ_TO||{}).filter(u=>PROD_REQ_TO[u]); }
+function prodReqNames(){ const u=prodReqUids(); return u.length?u.map(x=>{ try{ return userName(x); }catch(e){ return x; } }).join(', '):''; }
+function prodReqPick(){
+  let users=[]; try{ users=Object.keys(USERS).filter(u=>USERS[u] && !USERS[u].left && (USERS[u].email||USERS[u].nick||USERS[u].name)).map(u=>({uid:u, name:userName(u), team:USERS[u].team||''})); }catch(e){}
+  users.sort((a,b)=>(a.team||'힣').localeCompare(b.team||'힣','ko') || a.name.localeCompare(b.name,'ko'));
+  let el=document.getElementById('prodPick');
+  if(!el){ el=document.createElement('div'); el.id='prodPick'; el.style.cssText='position:fixed;inset:0;z-index:425;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:14px'; document.body.appendChild(el); }
+  el.style.display='flex';
+  el.innerHTML='<div style="background:#fff;border-radius:12px;width:min(420px,100%);max-height:86vh;overflow:auto;padding:14px"><b style="font-size:16px">📦 원료 요청을 받을 사람 (1층 담당)</b><div style="font-size:12px;color:#666;margin:4px 0 10px">한 번 지정해 두면 [1층에 요청 보내기]를 누를 때마다 이 사람들에게 알림과 쪽지가 갑니다. 쉬는 날을 대비해 여러 명을 골라 두세요.</div>'
+    +(users.length?users.map(u=>'<label style="display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid #eef1f5;font-size:15px;cursor:pointer"><input type="checkbox" data-uid="'+esc(u.uid)+'" '+(PROD_REQ_TO[u.uid]?'checked':'')+' style="width:20px;height:20px"><span style="flex:1">'+esc(u.name)+'</span><span style="font-size:12px;color:#888">'+esc(u.team||'')+'</span></label>').join(''):'<div style="color:#888;padding:10px 0">직원 목록을 불러오지 못했습니다</div>')
+    +'<div style="display:flex;gap:6px;margin-top:12px"><button onclick="document.getElementById(\'prodPick\').style.display=\'none\'" style="flex:1;padding:11px;border:1px solid var(--line);background:#fff;border-radius:8px;font-weight:800;cursor:pointer">취소</button><button onclick="prodReqPickSave()" style="flex:2;padding:11px;border:none;background:#1a4f9c;color:#fff;border-radius:8px;font-weight:800;cursor:pointer">저장</button></div></div>';
+}
+async function prodReqPickSave(){
+  const v={}; document.querySelectorAll('#prodPick input[data-uid]').forEach(c=>{ if(c.checked) v[c.dataset.uid]=true; });
+  try{ await db.ref('meta/prodReqTo').set(v); PROD_REQ_TO=v; document.getElementById('prodPick').style.display='none'; toast('요청 받는 사람을 저장했습니다'); prodRender(); }
+  catch(e){ alert('저장 실패: '+(e.message||e)); }
+}
+function prodReqText(items){
+  const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
+  const L=['📦 원료 요청 — '+PROD.date.slice(5).replace('-','/')+'('+wd+') 작업분'];
+  [['카트','카트 — 다음날 작업분 (박스 까서 올리고 계근)'],['박스','박스 — 해동']].forEach(([k,lab])=>{ const xs=items.filter(x=>k==='카트'?x.req==='카트':prodIsThaw(x.req)); if(!xs.length) return; L.push('['+lab+']'); xs.forEach(x=>L.push('· '+x.name+' '+(x.qty!==''?x.qty:'')+(x.unit==='B'?'박스':x.unit==='K'?'kg':'')+(x.spec?' ('+x.spec+')':''))); });
+  return L.join('\n');
+}
+async function prodReqSend(btn){
+  const items=prodPlanItems(); const reqs=items.filter(x=>x.req);
+  if(!reqs.length){ alert('요청할 줄이 없습니다.\n계획 줄의 [카트 (다음날 작업분)] 또는 [박스 (해동)]을 눌러 표시한 뒤 다시 눌러 주세요.'); return; }
+  const uids=prodReqUids(); if(!uids.length){ alert('요청을 받을 사람이 지정되지 않았습니다. 먼저 지정해 주세요.'); prodReqPick(); return; }
+  if(!prodPlanCheck(items)) return;
+  const text=prodReqText(reqs);
+  if(!confirm(prodReqNames()+' 님에게 요청을 보낼까요?\n\n'+text)) return;
+  const t=btn.textContent; btn.disabled=true; btn.textContent='보내는 중…';
+  try{
+    const r=await prodPlanSend(items);
+    const upd={}; const now=Date.now(); const group='g'+now.toString(36);
+    uids.forEach(u=>{ const k=db.ref('tasks').push().key; upd['tasks/'+k]={to:u, toName:userName(u), from:ME.uid, fromName:MYNAME, text, kind:'prep', prepDate:PROD.date, ts:now, status:'open', group:uids.length>1?group:null, groupTo:uids.length>1?'원료 담당':null}; });
+    await db.ref().update(upd);
+    try{ sendPushOut('📦 원료 요청 '+reqs.length+'건 ('+PROD.date.slice(5).replace('-','/')+' 작업분) — '+reqs.slice(0,3).map(x=>x.name).join(', ')+(reqs.length>3?' 외':'')); }catch(e){}
+    toast('📣 계획 '+r.count+'건 저장 · '+uids.length+'명에게 요청을 보냈습니다', 3500); PROD.planDirty=false; PROD.planEd=null; await prodLoad();
+  }catch(e){ alert('요청 실패: '+(e.message||e)); btn.disabled=false; btn.textContent=t; }
+}
+/* 준비 내역 (1층) */
+function prodPrepOf(mc,name){ return (PROD.prep||[]).filter(p=>p.name===name && (p.machine||'')===(mc||'')); }
+function prodPrepSummary(ps){ if(!ps.length) return ''; const lots=[...new Set(ps.map(p=>prodLot4(p.lot)).filter(Boolean))]; const box=prodSum(ps,'box'), kg=prodSum(ps,'kg'); return (lots.length?'('+lots.join(', ')+') ':'')+(box?box+'박스 ':'')+(kg?kg+'kg':''); }
+function prodPrepList(){ return PROD.plan.filter(p=>p.req); }
+function prodPrepEdOf(k){
+  PROD.prepEd=PROD.prepEd||{}; const p=prodPrepList()[k]; if(!p) return null; const key=PROD.date+'|'+p.machine+'|'+p.name;
+  if(!PROD.prepEd[key]){ const ps=prodPrepOf(p.machine,p.name); PROD.prepEd[key]={ins:ps.length?ps.map(x=>({lot:String(x.lot||''), box:x.box===''?'':String(x.box), kg:x.kg===''?'':String(x.kg)})):[{lot:'',box:'',kg:''}]}; }
+  return PROD.prepEd[key];
+}
+function prodPrepSet(k,i,f,v){ const e=prodPrepEdOf(k); if(e && e.ins[i]) e.ins[i][f]=v; }
+function prodPrepAdd(k){ const e=prodPrepEdOf(k); if(e){ e.ins.push({lot:'',box:'',kg:''}); prodRender(); } }
+function prodPrepDel(k,i){ const e=prodPrepEdOf(k); if(e){ e.ins.splice(i,1); if(!e.ins.length) e.ins.push({lot:'',box:'',kg:''}); prodRender(); } }
+function prodPrepHtml(){
+  const list=prodPrepList();
+  const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
+  let h='<div style="font-size:12px;color:#555;margin-bottom:8px">2층에서 요청한 원료입니다. <b>'+esc(PROD.date)+' ('+wd+') 작업분</b> — 꺼낸 뒤 이력번호를 스캔하고, 카트는 계산기로 박스마다 계근해서 [준비 완료]를 누르세요. 여기 넣은 값이 다음 날 2층 입력 화면에 그대로 들어갑니다.</div>';
+  h+='<div style="display:flex;gap:6px;margin-bottom:10px"><button onclick="prodDateStep(-1)" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">◀ 전날</button><button onclick="PROD.date=todayStr();prodLoad()" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">오늘</button><button onclick="prodDateStep(1)" style="'+PROD_BTN+';flex:1;padding:8px;font-size:13px">다음날 ▶</button></div>';
+  if(!list.length) return h+'<div style="color:#888;font-size:13px;padding:12px 0">이 날짜 작업분으로 요청된 원료가 없습니다. (요청은 2층이 [📋 계획] 탭에서 [카트] 또는 [박스]를 표시하고 보냅니다)</div>';
+  const col={'카트':'#1a4f9c','박스':'#8a5a00','해동':'#8a5a00'};
+  list.forEach((p,k)=>{
+    const ps=prodPrepOf(p.machine,p.name), e=prodPrepEdOf(k), done=ps.length>0;
+    h+='<div style="border:2px solid '+(done?'#9fd0ad':'#d5dbe5')+';border-radius:9px;padding:9px;margin-bottom:9px;background:'+(done?'#f3faf5':'#fff')+'">'
+      +'<div style="display:flex;align-items:center;gap:6px;margin-bottom:6px"><span style="background:'+(col[p.req]||'#555')+';color:#fff;border-radius:5px;padding:2px 8px;font-size:12px;font-weight:800">'+esc(prodReqLabel(p.req)||p.req)+'</span><b style="font-size:16px;flex:1">'+esc(p.name)+' <span style="font-weight:400;font-size:14px">'+esc(String(p.qty))+(p.unit==='B'?'박스':p.unit==='K'?'kg':'')+'</span></b><span style="font-size:11px;color:#777">'+esc(p.machine)+'</span></div>'
+      +(p.spec?'<div style="font-size:12px;color:#555;margin-bottom:6px">'+esc(p.spec)+'</div>':'')
+      +(done?'<div style="font-size:12.5px;color:#1f6b3a;font-weight:800;margin-bottom:6px">✅ 준비됨 '+esc(prodPrepSummary(ps))+' — '+esc(ps[0].by||'')+' '+esc(ps[0].time||'')+'</div>':'');
+    e.ins.forEach((x,i)=>{
+      const st='box-sizing:border-box;font-size:16px;padding:8px 7px;border:1px solid var(--line);border-radius:6px;min-width:0;background:#fff';
+      h+='<div style="display:flex;gap:5px;margin-bottom:5px;align-items:center">'
+        +'<input value="'+esc(x.lot)+'" inputmode="numeric" placeholder="이력번호 (📷 스캔)" oninput="prodPrepSet('+k+','+i+',\'lot\',this.value)" style="'+st+';flex:3">'
+        +'<button type="button" onclick="prodScan('+i+','+k+')" style="'+PROD_BTN+';padding:8px 9px;font-size:15px">📷</button>'
+        +'<input value="'+esc(x.box)+'" inputmode="decimal" placeholder="박스" oninput="prodPrepSet('+k+','+i+',\'box\',this.value)" style="'+st+';flex:1.2;text-align:right">'
+        +'<input value="'+esc(x.kg)+'" inputmode="decimal" placeholder="kg" oninput="prodPrepSet('+k+','+i+',\'kg\',this.value)" style="'+st+';flex:2;text-align:right">'
+        +'<button type="button" onclick="prodCalcOpen(\'in\','+i+','+k+')" style="'+PROD_BTN+';padding:8px 9px;font-size:15px">🧮</button>'
+        +(e.ins.length>1?'<button type="button" onclick="prodPrepDel('+k+','+i+')" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:8px 7px;cursor:pointer">✕</button>':'')+'</div>';
+    });
+    h+='<div style="display:flex;gap:6px;margin-top:4px"><button type="button" onclick="prodPrepAdd('+k+')" style="flex:1;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:12.5px;cursor:pointer">＋ 이력번호가 다른 것 추가</button>'
+      +'<button type="button" onclick="prodPrepSave('+k+',this)" style="flex:1;padding:8px;border:none;background:#1f6b3a;color:#fff;border-radius:7px;font-weight:800;font-size:14px;cursor:pointer">'+(done?'✅ 준비 내용 고쳐 저장':'✅ 준비 완료')+'</button></div></div>';
+  });
+  h+='<div style="font-size:11px;color:#777">※ 카트(다음날 작업분): [🧮]로 박스마다 중량을 더해 넘기면 박스 수와 합계 kg이 들어갑니다. 박스(해동): 이력번호와 박스 수만 넣어도 됩니다. 줄을 모두 비우고 저장하면 준비가 취소됩니다.</div>';
+  return h;
+}
+async function prodPrepSave(k,btn){
+  const p=prodPrepList()[k], e=prodPrepEdOf(k); if(!p||!e) return;
+  const lines=e.ins.map(x=>({lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim()})).filter(x=>x.lot||x.box||x.kg);
+  if(lines.some(x=>(x.kg&&isNaN(parseFloat(x.kg)))||(x.box&&isNaN(parseFloat(x.box))))){ alert('박스·kg은 숫자로 입력하세요'); return; }
+  if(!lines.length && !confirm(p.name+' 준비 내용을 지울까요? (준비 취소)')) return;
+  if(p.req==='카트' && lines.length && !lines.some(x=>x.kg) && !confirm('카트 품목인데 중량(kg)이 없습니다. 그대로 저장할까요?')) return;
+  const t=btn.textContent; btn.disabled=true; btn.textContent='저장 중…';
+  try{ const r=await gsCall('prepSet',{data:JSON.stringify({date:PROD.date, machine:p.machine, name:p.name, lines, by:MYNAME})},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
+    toast(lines.length?'✅ '+p.name+' 준비 완료 저장':'준비를 취소했습니다'); delete PROD.prepEd[PROD.date+'|'+p.machine+'|'+p.name];
+    if(lines.length){ try{ sendPushOut('✅ 원료 준비 완료: '+p.name+' '+prodPrepSummary(lines.map(x=>({lot:x.lot,box:x.box,kg:x.kg})))); }catch(e){} }
+    await prodLoad();
+  }catch(e){ alert('저장 실패: '+(e.message||e)); btn.disabled=false; btn.textContent=t; }
+}
+function prodOpenPrep(date){ if(date) PROD.date=date; PROD.tab='prep'; openProd('prep'); }
 
 /* ----- 📄 일지: 시트 내용을 일일 마감 일지 모양으로 → JPG로 만들어 카톡·생산방에 공유 ----- */
 function prodLogKinds(){ return [['오전','오전 생산일지','오전 생산 일지'],['마감','생산 마감일지','생산 마감 일지']]; }
@@ -3222,7 +3366,7 @@ function prodLogBlob(shift){ return new Promise((res,rej)=>{ try{ prodLogCanvas(
 async function prodLogShare(shift,btn){
   const t=btn.textContent; btn.disabled=true; btn.textContent='만드는 중…';
   try{
-    const blob=await prodLogBlob(shift); const name=(shift==='마감'?'생산마감일지_':'오전생산일지_')+PROD.date+'.jpg';
+    const blob=await prodLogBlob(shift); const name=PROD.date+(shift==='마감'?'_생산마감일지':'_오전생산일지')+'.jpg';
     await prodShareBlob(blob,name,PROD.date+' '+(shift==='마감'?'생산 마감일지':'오전 생산일지'));
   }catch(e){ if(!(e&&e.name==='AbortError')) alert('공유 실패: '+(e.message||e)); }
   btn.disabled=false; btn.textContent=t;
@@ -3256,12 +3400,12 @@ async function prodReportShow(send, btn){
   try{
     const bg=document.getElementById('prodBg'); if(!bg || !bg.classList.contains('on') || PROD.busy || document.visibilityState!=='visible') return;
     const r=await gsCall('prodList',{date:PROD.date},{timeout:30000}); if(!r||!r.ok) return;
-    const sig=x=>JSON.stringify([x.rows,x.plan]);
-    if(sig(r)===sig({rows:PROD.rows,plan:PROD.plan})) return;
+    const sig=x=>JSON.stringify([x.rows,x.plan,x.prep||[]]);
+    if(sig(r)===sig({rows:PROD.rows,plan:PROD.plan,prep:PROD.prep})) return;
     const ae=document.activeElement; const typing=ae && bg.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type!=='date';
     const overlay=['prodCalc','prodScanBg'].some(id=>{ const e=document.getElementById(id); return e && e.style.display!=='none'; });
     if(typing || overlay) return;                                   // 다음 차례에 다시 시도
-    PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prev=r.prev||null;
+    PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prep=r.prep||[]; PROD.prev=r.prev||null;
     if(!PROD.planDirty) PROD.planEd=null;
     prodRender();
   }catch(e){}
@@ -4508,8 +4652,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.13';
-const APP_BUILD=713;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.16';
+const APP_BUILD=716;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
@@ -4829,6 +4973,8 @@ function taskBlock(id, t, mine){
     +((t.fbPhotos||[]).length?'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">'+(t.fbPhotos||[]).map(pid=>'<img src="https://drive.google.com/thumbnail?id='+esc(pid)+'&sz=w160" onclick="openLightbox(\''+esc(pid)+'\')" style="width:58px;height:58px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:pointer">').join('')+'</div>':'');
   if(mine && t.status==='open'){
     if(t.kind==='notice') h+='<div class="b"><button style="background:#1a4f9c;color:#fff" onclick="taskAckSeen(\''+id+'\')">👁 확인했음</button></div>';
+    else if(t.kind==='prep') h+='<div class="b"><button style="background:#b35c00;color:#fff" onclick="closeTaskPop&&closeTaskPop();prodOpenPrep(\''+esc(t.prepDate||'')+'\')">📦 준비 입력 열기</button>'
+      +'<button style="background:#1f6b3a;color:#fff" onclick="taskDone(\''+id+'\')">✅ 완료</button></div>';
     else if(t.kind==='fmt') h+='<div class="b"><button style="background:#8a1c1c;color:#fff" onclick="fmtFix(\''+id+'\')">✏ 바로 수정</button>'
       +'<button style="background:#eee" onclick="taskAckSeen(\''+id+'\')">이대로 둠</button></div>';
     else h+='<div class="b"><button style="background:#1f6b3a;color:#fff" onclick="taskDone(\''+id+'\')">✅ 완료</button>'
