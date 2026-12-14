@@ -11,8 +11,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.24 — 2026-12-15
+  신화미트 주문방 (chat.html) v7.25 — 2026-12-15
   (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.25: 🏭 생산 입력·수정 — 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨(없는 줄 번호를 알려 줌).
   · v7.24: 🏭 생산 입력 탭 — 날짜가 오늘이 아니면 빨간 경고와 [오늘로 바꾸기], 저장 전에 한 번 더 물어봄
            (원료·계획 탭에서 다음 날을 보다가 그대로 입력해 다른 날짜로 저장되던 것 방지).
            시트의 생산일지 시간이 9시간 이르게 보이던 것은 Code.gs v7.9에서 고침.
@@ -22,8 +23,6 @@
   · v7.22: 🏭 생산 · 한 건에 다른 품목도 함께 투입 — 입력·수정·📦 원료 탭에 [＋ 다른 품목 추가](줄마다 품목명, 한 건으로 저장·수율 합산).
            1층 준비 원료를 다른 기계에서도 사용 — 입력 탭 '📦 1층 준비 원료 가져오기'(육절기 요청분을 골절기에서, 박스 중량 X로 꺼내 둔 것 포함).
            이미 가져다 쓴 준비 줄은 다시 채워지지 않음. (Code.gs v7.8 필요)
-  · v7.21: 🏭 생산 · 요청 구분 바로잡음 — [카트 중량 요청] [박스 중량 요청]은 그날 작업 계획,
-           [박스 중량 X]는 꺼내 두기만 하는 것(그날 작업할지는 그날 계획에 따름)이라 입력 탭의 오늘 계획·계획 대비 실적 비교에서 제외.
 -->
 <style>
   :root{
@@ -2164,8 +2163,9 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.24] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.25] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.25: 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨
    v7.24: 입력 탭 — 날짜가 오늘이 아니면 빨간 경고 + 저장 전에 한 번 물어봄(다른 날짜로 잘못 저장되는 것 방지)
    v7.23: 요청을 다시 보내면 같은 작업일의 이전 요청 쪽지는 자동으로 닫음(쌓여서 계속 뜨지 않게)
    v7.22: 한 건에 다른 품목도 함께 투입(줄마다 품목명) · 1층 준비 원료를 다른 기계에서도 가져다 쓰기(입력 탭 '1층 준비 원료 가져오기')
@@ -2288,7 +2288,7 @@ function prodFormHtml(edit){
   });
   h+='<div style="display:flex;gap:6px;margin-bottom:4px"><button type="button" onclick="prodInsAdd()" style="flex:1;padding:8px 4px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer">＋ 같은 품목 · 다른 이력번호</button>'
     +'<button type="button" onclick="prodInsAdd(true)" style="flex:1;padding:8px 4px;border:1px dashed #b35c00;background:#fff;color:#b35c00;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer">＋ 다른 품목 추가</button></div>'
-    +'<div style="font-size:11px;color:#777;margin-bottom:4px">※ 같은 품목인데 이력번호만 다르면 왼쪽, 다른 품목을 섞어서 작업하면 오른쪽을 누르세요. (한 건으로 저장되고 수율은 합쳐서 계산)</div>';
+    +'<div style="font-size:11px;color:#777;margin-bottom:4px">※ 같은 품목인데 이력번호만 다르면 왼쪽, 다른 품목을 섞어서 작업하면 오른쪽을 누르세요. (한 건으로 저장되고 수율은 합쳐서 계산) <b>줄이 2개 이상이면 줄마다 이력번호를 넣어야 저장됩니다.</b></div>';
   h+='<div id="prodInSum" style="font-size:12px;color:#555;text-align:right;'+(f.ins.length>1?'':'display:none')+'">투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg</div>';
   // ── 생산
   h+=sec('② 생산 (만든 것)');
@@ -2402,6 +2402,8 @@ function prodEditCancel(){ PROD.eform=null; prodRender(); }
 function prodInsOut(f,inName){   // 저장할 투입 줄. 다른 품목 줄은 name에 그 품목명(같은 품목 줄은 빈 값 → 서버가 투입 상품명으로 채움)
   const ins=f.ins.map(x=>{ const nm=x.other?String(x.name||'').trim():''; return {lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim(), name:(nm&&nm!==inName)?nm:'', _o:!!x.other}; }).filter(x=>x.lot||x.box||x.kg);
   if(ins.some(x=>x._o && !x.name) && !confirm('[다른 품목]으로 추가한 줄에 품목명이 없습니다(또는 위와 같은 이름).\n그 줄은 "'+inName+'"(으)로 저장됩니다. 계속할까요?')) return null;
+  if(ins.length>=2){ const miss=ins.map((x,i)=>x.lot?0:i+1).filter(Boolean);   // v7.25: 중량이 두 줄 이상이면 줄마다 이력번호 필수
+    if(miss.length){ alert('투입 줄이 '+ins.length+'개인데 이력번호가 없는 줄이 있습니다 ('+miss.join(', ')+'번째 줄).\n\n중량을 나눠 적었으면 줄마다 이력번호를 넣어야 저장됩니다.\n· 이력번호가 같으면 같은 번호를 한 번 더 넣거나, 계산기로 합쳐서 한 줄로 적으세요.'); return null; } }
   ins.forEach(x=>{ delete x._o; }); return ins;
 }
 async function prodEditSave(btn){
@@ -4268,8 +4270,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.24';
-const APP_BUILD=724;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.25';
+const APP_BUILD=725;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
