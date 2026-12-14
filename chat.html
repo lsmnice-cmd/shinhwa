@@ -11,8 +11,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.23 — 2026-12-14
+  신화미트 주문방 (chat.html) v7.24 — 2026-12-15
   (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.24: 🏭 생산 입력 탭 — 날짜가 오늘이 아니면 빨간 경고와 [오늘로 바꾸기], 저장 전에 한 번 더 물어봄
+           (원료·계획 탭에서 다음 날을 보다가 그대로 입력해 다른 날짜로 저장되던 것 방지).
+           시트의 생산일지 시간이 9시간 이르게 보이던 것은 Code.gs v7.9에서 고침.
   · v7.23: 업무요청·원료 요청 팝업이 계속 뜨던 문제 — 한 번 본 요청은 쪽지에 '확인함'으로 기록(계정 기준)해
            새로고침·브라우저 기록 삭제·다른 기기 접속에도 다시 뜨지 않음. 보낸 사람 쪽에는 '👁 확인함' 표시.
            원료 요청을 다시 보내면 같은 작업일의 이전 요청은 자동으로 닫힘.
@@ -21,8 +24,6 @@
            이미 가져다 쓴 준비 줄은 다시 채워지지 않음. (Code.gs v7.8 필요)
   · v7.21: 🏭 생산 · 요청 구분 바로잡음 — [카트 중량 요청] [박스 중량 요청]은 그날 작업 계획,
            [박스 중량 X]는 꺼내 두기만 하는 것(그날 작업할지는 그날 계획에 따름)이라 입력 탭의 오늘 계획·계획 대비 실적 비교에서 제외.
-  · v7.20: 1층 요청 이름을 [카트 중량 요청] [박스 중량 요청] [박스 중량 X]로 변경. 요청 전달 상태 표시(✅ 전달됨 / ⚠ 아직 안 보냄 / ⚠ 보낸 뒤 바뀜).
-           계획만 저장하면 "1층에 보낼까요?"를 물어봄. 업무요청 팝업이 생산 화면 위에 뜨도록 순서 조정.
 -->
 <style>
   :root{
@@ -2163,8 +2164,9 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.23] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.24] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.24: 입력 탭 — 날짜가 오늘이 아니면 빨간 경고 + 저장 전에 한 번 물어봄(다른 날짜로 잘못 저장되는 것 방지)
    v7.23: 요청을 다시 보내면 같은 작업일의 이전 요청 쪽지는 자동으로 닫음(쌓여서 계속 뜨지 않게)
    v7.22: 한 건에 다른 품목도 함께 투입(줄마다 품목명) · 1층 준비 원료를 다른 기계에서도 가져다 쓰기(입력 탭 '1층 준비 원료 가져오기')
    v7.21: 중량 요청(카트·박스) = 그날 작업 계획 · 박스 중량 X = 꺼내 두기만(그날 작업 여부는 그날 계획에 따름 → 계획 목록·실적 비교에서 제외)
@@ -2268,7 +2270,7 @@ function prodFormHtml(edit){
   let h='<div style="display:flex;gap:8px;margin-bottom:8px">'+prodField('기계',seg(mc,['육절기','골절기'],'prodSetMachine'))+prodField('오전/오후',seg(sh,['오전','오후'],'prodSetShift'))+'</div>';
   h+='<datalist id="prodNameDL">'+prodNames().map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist><datalist id="prodCliDL">'+prodClients().map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist>';
   if(edit){ if(plans.length) h+='<div style="margin-bottom:8px">'+prodField('연결된 계획','<select onchange="prodPickPlan(this.value)" style="'+PROD_IN+'"><option value="">— 계획에 없는 작업 —</option>'+plans.map(p=>'<option value="'+esc(p.name)+'"'+(f.plan===p.name?' selected':'')+'>'+esc(p.name)+' '+esc(String(p.qty))+esc(p.unit)+(p.spec?' ('+esc(p.spec)+')':'')+'</option>').join('')+'</select>')+'</div>'; }
-  else h+=prodPlanListHtml(mc, f)+prodPrepTakeHtml(mc);
+  else h+=prodDateWarnHtml()+prodPlanListHtml(mc, f)+prodPrepTakeHtml(mc);
   // ── 투입
   h+=sec('① 투입 (원료)')+(edit?'':'<div id="prodPlanChip">'+prodPlanChipHtml(f)+'</div>');
   h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+'<div style="font-size:11px;color:#777;margin-top:3px">※ 단어나 초성을 치면 그동안 쓴 이름이 아래에 뜹니다. 눌러서 고르세요.</div></div>';
@@ -2303,6 +2305,11 @@ function prodFormHtml(edit){
   h+='<div style="margin-top:14px;font-weight:800;font-size:13px">'+esc(PROD.date)+' '+mc+' 입력 '+mine.length+'건 · 투입 '+prodSum(mine,'inKg')+'kg · 생산 '+prodSum(mine,'outKg')+'kg</div>';
   h+=mine.slice().reverse().map(g=>'<div style="display:flex;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px"><span style="color:#888;font-size:11px;width:54px">'+esc(g.shift)+' '+esc(g.time)+'</span><span style="flex:1;min-width:0"><b>'+esc(g.inName)+'</b>'+(g.lots.length?' <span style="font-family:monospace;color:#1a4f9c">('+esc(g.lots.join(', '))+')</span>':'')+(g.outName&&g.outName!==g.inName?' → '+esc(g.outName):'')+'<br><span style="color:#555">투입 '+(g.inBox?g.inBox+'B ':'')+g.inKg+' · 생산 '+g.outKg+(g.yieldPct!==''?' ('+g.yieldPct+'%)':'')+(g.memo?' · '+esc(g.memo):'')+'</span></span><button onclick="prodEditOpen(\''+esc(g.key)+'\')" title="이 건 고치기" style="border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:6px;padding:4px 8px;cursor:pointer">✏</button><button onclick="prodDelSet(\''+esc(g.setId)+'\')" title="이 건 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:4px 8px;cursor:pointer">🗑</button></div>').join('') || '<div style="color:#888;font-size:13px;padding:8px 0">아직 입력이 없습니다</div>';
   return h;
+}
+function prodDateWarnHtml(){   // v7.24: 원료·계획 탭에서 다른 날짜를 보다가 그대로 입력하면 그 날짜로 저장되므로 눈에 띄게 알림
+  if(PROD.date===todayStr()) return '';
+  return '<div style="background:#fdecea;border:2px solid #d9534f;border-radius:8px;padding:9px 10px;margin-bottom:8px;font-size:13.5px;color:#a12622"><b>⚠ 지금 날짜가 오늘이 아닙니다 — '+esc(PROD.date)+'</b><br>여기서 저장하면 <b>'+esc(PROD.date)+'</b> 생산으로 기록됩니다. 오늘 작업이면 아래 버튼을 누르세요.'
+    +'<button type="button" onclick="PROD.date=todayStr();prodLoad()" style="display:block;width:100%;margin-top:7px;padding:9px;border:none;border-radius:7px;background:#d9534f;color:#fff;font-weight:800;font-size:14px;cursor:pointer">오늘('+esc(todayStr())+')로 바꾸기</button></div>';
 }
 function prodSetMachine(v){ if(PROD.tab==='edit'&&PROD.eform) PROD.eform.machine=v; else{ prodLS('machine',v); const f=PROD.form; if(f.plan && !PROD.plan.some(p=>p.name===f.plan && (!p.machine||p.machine===v))){ f.plan=''; f._planAuto=false; } } prodRender(); }
 function prodSetShift(v){ if(PROD.tab==='edit'&&PROD.eform) PROD.eform.shift=v; else prodLS('shift_'+PROD.date,v); prodRender(); }
@@ -2419,6 +2426,7 @@ async function prodSave(btn){
   if(!inSum && !outKg){ alert('투입 kg 또는 생산 kg을 입력하세요'); return; }
   if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
   if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
+  if(PROD.date!==todayStr() && !confirm('날짜가 오늘('+todayStr()+')이 아니라 '+PROD.date+' 입니다.\n\n'+PROD.date+' 생산으로 저장할까요?\n(오늘 작업이면 [취소]를 누르고 위의 [오늘로 바꾸기]를 누르세요)')) return;
   const data={date:PROD.date, machine:prodMachine(), shift:prodLS('shift_'+PROD.date)||prodShiftNow(), inName, ins, outName:String(f.outName||'').trim(), outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
   btn.disabled=true; btn.textContent='저장 중…';
   try{
@@ -4260,8 +4268,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.23';
-const APP_BUILD=723;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.24';
+const APP_BUILD=724;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
