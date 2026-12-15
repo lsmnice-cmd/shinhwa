@@ -11,8 +11,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.30 — 2026-12-15
+  신화미트 주문방 (chat.html) v7.31 — 2026-12-15
   (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.31: 🏭 생산 수정 탭 — 작업일 바꾸기. 다른 날짜로 잘못 저장한 건을 열어 날짜를 고치면 그 날짜 생산으로 옮겨짐(저장 시각은 유지). (Code.gs v8.5)
   · v7.30: 🚛 입고 예정 — 발주 표 사진에서 색이 칠해지고 O 표시가 있는 행은 이미 입고된 것으로 보고 등록하지 않음.
            색이 없거나 O가 없는 행(미입고)만 등록. 확인 창에서 줄마다 [미입고]/[입고됨]을 눌러 바꿀 수 있음. (Code.gs v8.4)
   · v7.29: 🚛 입고 예정 — 글로 올린 발주도 인식("발주"가 들어 있는 글만, AI 없이 바로 등록 · 보낼 때·고칠 때 자동 · 글 아래 버튼).
@@ -2300,8 +2301,9 @@ async function inbReviewSave(btn){
 }
 function inbAuto(msgId, text){ try{ const rid=(function(){ try{ return roomOf(msgId).id; }catch(e){ return CUR_ROOM.id; } })(); if((rid==='io' || CUR_ROOM.id==='io') && /발주/.test(String(text||''))) setTimeout(()=>analyzeInbound(msgId, true), 700); }catch(e){} }
 
-/* ========== [v7.28] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.31] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.31: 수정 탭 — 작업일 바꾸기(다른 날짜로 잘못 저장한 건을 옮김. 저장 시각은 그대로)
    v7.28: ERP 상품코드 — 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json, smCode)에서 고르면 생산일지에 투입·생산 상품코드(앞 0 포함)가 함께 저장됨(생산봇용). 같은 이름은 원산지·등급·코드로 구분
    v7.25: 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨
    v7.24: 입력 탭 — 날짜가 오늘이 아니면 빨간 경고 + 저장 전에 한 번 물어봄(다른 날짜로 잘못 저장되는 것 방지)
@@ -2433,6 +2435,7 @@ function prodFormHtml(edit){
   if(edit){ if(plans.length) h+='<div style="margin-bottom:8px">'+prodField('연결된 계획','<select onchange="prodPickPlan(this.value)" style="'+PROD_IN+'"><option value="">— 계획에 없는 작업 —</option>'+plans.map(p=>'<option value="'+esc(p.name)+'"'+(f.plan===p.name?' selected':'')+'>'+esc(p.name)+' '+esc(String(p.qty))+esc(p.unit)+(p.spec?' ('+esc(p.spec)+')':'')+'</option>').join('')+'</select>')+'</div>'; }
   else h+=prodDateWarnHtml()+prodPlanListHtml(mc, f)+prodPrepTakeHtml(mc);
   // ── 투입
+  if(edit) h+='<div style="border:1px solid #e0b96a;background:#fffaf0;border-radius:8px;padding:8px;margin-bottom:8px">'+prodField('작업일 (다른 날짜로 잘못 저장했으면 여기서 바꾸세요)','<input type="date" value="'+esc(f._date||PROD.date)+'" onchange="prodSetF(\'_date\',this.value)" style="'+PROD_IN+'">')+'<div style="font-size:11px;color:#777;margin-top:3px">※ 날짜만 바뀌고 저장했던 시각은 그대로 남습니다. 바꾸면 이 건은 그 날짜의 일지·계획 실적으로 옮겨집니다.</div></div>';
   h+=sec('① 투입 (원료)')+(edit?'':'<div id="prodPlanChip">'+prodPlanChipHtml(f)+'</div>');
   h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+prodCodeTagBox('inName',f.inName,f.inCode)+'<div style="font-size:11px;color:#777;margin-top:3px">※ 단어·초성·상품코드를 치면 '+((PROD.items||[]).length?'<b>ERP 상품 목록</b>이':'그동안 쓴 이름이')+' 아래에 뜹니다. 눌러서 고르세요.'+((PROD.items||[]).length?' (골라야 상품코드가 같이 저장됩니다)':'')+'</div></div>';
   f.ins.forEach((x,i)=>{
@@ -2580,9 +2583,12 @@ async function prodEditSave(btn){
   if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
   if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
   const data={setId:f._setId, rowNos:f._rowNos, origName:f._origName, machine:f.machine, shift:f.shift, inName, inCode:f.inCode||'', ins, outName:String(f.outName||'').trim(), outCode:(String(f.outName||'').trim()&&String(f.outName||'').trim()!==inName)?(f.outCode||''):'', outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
+  const nd=(f._date && /^\d{4}-\d{2}-\d{2}$/.test(f._date) && f._date!==PROD.date)?f._date:'';
+  if(nd && !confirm('작업일을 '+PROD.date+' → '+nd+' 로 바꿉니다.\n이 건은 '+nd+' 생산으로 옮겨집니다. 계속할까요?')) return;
+  if(nd) data.newDate=nd;
   btn.disabled=true; btn.textContent='저장 중…';
   try{ const r=await gsCall('prodUpdate',{data:JSON.stringify(data)},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
-    toast('✏ 고쳤습니다: '+inName); PROD.eform=null; await prodLoad();
+    toast(nd?('📅 '+nd+' 생산으로 옮겼습니다: '+inName):('✏ 고쳤습니다: '+inName), nd?4000:2500); PROD.eform=null; await prodLoad();
   }catch(e){ alert('수정 실패: '+(e.message||e)+'\n\n고친 내용은 화면에 그대로 있습니다.'); btn.disabled=false; btn.textContent='💾 수정 저장'; }
 }
 async function prodSave(btn){
@@ -4459,8 +4465,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.30';
-const APP_BUILD=730;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.31';
+const APP_BUILD=731;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
