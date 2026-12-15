@@ -11,18 +11,16 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.28 — 2026-12-15
+  신화미트 주문방 (chat.html) v7.29 — 2026-12-15
   (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.29: 🚛 입고 예정 — 글로 올린 발주도 인식("발주"가 들어 있는 글만, AI 없이 바로 등록 · 보낼 때·고칠 때 자동 · 글 아래 버튼).
+           창고 표시를 없애고 목록을 거래처별 칸 배열(한 줄에 여러 품목, 품목·수량 크게)로 바꿈. (Code.gs v8.3)
   · v7.28: 🏭 생산 입력 — ERP 상품코드. 투입·생산 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json)에서 고르면
            생산일지 시트 P·Q열에 SM 상품코드(smCode, 앞 0 포함)가 함께 저장됨(생산봇용). 단어·초성·코드로 검색,
            같은 이름에 코드가 여러 개면 원산지·등급·코드를 보고 고름. 코드 없는 이름은 빨간 경고 + 저장 전 확인. (Code.gs v8.2 필요)
   · v7.26: 🚛 입고 예정 품목 — 입출고 방에 올린 발주 사진(카톡 캡처·표)이나 글을 AI가 읽어 방 맨 위에 체크 목록으로 표시.
            사진 아래 [📋 입고 예정으로 등록] 또는 설명·글에 "발주"가 있으면 자동 → 확인 창에서 고친 뒤 등록.
            들어온 품목을 누르면 체크되어 목록에서 빠짐(되돌리기 가능). 거래처별로 묶어 표시. (Code.gs v8.0 필요)
-  · v7.25: 🏭 생산 입력·수정 — 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨(없는 줄 번호를 알려 줌).
-  · v7.24: 🏭 생산 입력 탭 — 날짜가 오늘이 아니면 빨간 경고와 [오늘로 바꾸기], 저장 전에 한 번 더 물어봄
-           (원료·계획 탭에서 다음 날을 보다가 그대로 입력해 다른 날짜로 저장되던 것 방지).
-           시트의 생산일지 시간이 9시간 이르게 보이던 것은 Code.gs v7.9에서 고침.
 -->
 <style>
   :root{
@@ -2164,8 +2162,9 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.26] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
-   · 사진 아래 [📋 입고 예정으로 등록] 또는 설명·글에 "발주"가 있으면 자동으로 읽음 → 확인 창에서 고친 뒤 등록
+/* ========== [v7.29] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
+   · 사진: 아래 [📋 입고 예정으로 등록] 또는 설명에 "발주"가 있으면 AI가 읽음 → 확인 창에서 고친 뒤 등록
+   · 글: "발주"가 들어 있는 글만, AI 없이 바로 읽어 등록(보낼 때·고칠 때 자동, 글 아래 버튼으로도 가능). 창고는 쓰지 않음(v7.29)
    · 저장: meta/inbound/{id} = {sup(거래처), name, qty, wh(창고), msg(원문 메시지), grp(한 번에 등록한 묶음), ts, by, done, doneAt, doneBy}
    · 목록에서 품목을 누르면 체크(입고됨) → 목록에서 빠짐. [체크한 것 보기]에서 다시 누르면 되돌림. 체크 후 7일 지나면 자동 삭제 */
 let INB={}, INB_SHOWDONE=false, INB_REV=null;
@@ -2185,16 +2184,18 @@ function inbBarHtml(){
     +'<span style="flex:1;min-width:0">🚛 입고 예정 '+left.length+'품목'+(left.length?' <span style="font-weight:400;font-size:12px;color:#444">('+Object.keys(cnt).map(s=>esc(s)+' '+cnt[s]).join(' · ')+')</span>':' <span style="font-weight:400;font-size:12px;color:#444">— 모두 입고됨 ✅</span>')+'</span><span>'+(INB_OPEN?'▲ 접기':'▼ 펼치기')+'</span></div>';
   if(!INB_OPEN) return h;
   const groups=new Map(); (INB_SHOWDONE?all:left).forEach(x=>{ const k=x.grp||x.id; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(x); });
-  h+='<div id="inbScroll" style="max-height:42vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid #cfe3d5;border-top:none;border-radius:0 0 7px 7px;background:#fff">';
+  h+='<div id="inbScroll" style="max-height:44vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid #cfe3d5;border-top:none;border-radius:0 0 7px 7px;background:#fff">';
   if(!groups.size) h+='<div style="padding:10px;font-size:13px;color:#666">남은 입고 예정 품목이 없습니다.</div>';
   groups.forEach((items,k)=>{ const f=items[0], tot=all.filter(x=>(x.grp||x.id)===k), rest=tot.filter(x=>!x.done).length;
-    h+='<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#eef5f0;border-top:1px solid #cfe3d5;font-size:13px"><b style="flex:1;min-width:0">'+esc(f.sup||'거래처 미정')+' <span style="font-weight:400;color:#555">· '+inbMD(f.ts)+' 등록 · 남은 '+rest+'/'+tot.length+'</span></b>'
-      +(f.msg?'<span onclick="inbJump(\''+esc(f.msg)+'\',\''+esc(f.room||'io')+'\')" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">원문 보기</span>':'')
-      +'<span onclick="inbDelGroup(\''+esc(k)+'\')" title="이 발주 목록 전체 지우기" style="cursor:pointer;color:#b23b32;font-weight:800;white-space:nowrap;padding-left:6px">🗑</span></div>';
-    items.forEach(x=>{ h+='<div onclick="inbToggle(\''+esc(x.id)+'\')" style="display:flex;gap:9px;align-items:center;padding:9px 8px;border-top:1px solid #eef1f0;cursor:pointer;'+(x.done?'background:#fafafa;color:#999':'')+'">'
-        +'<span style="font-size:21px;line-height:1;width:24px;text-align:center;color:'+(x.done?'#1f6b3a':'#888')+'">'+(x.done?'☑':'☐')+'</span>'
-        +'<span style="flex:1;min-width:0;font-size:15px;'+(x.done?'text-decoration:line-through':'')+'"><b>'+esc(x.name)+'</b>'+(x.qty?' <span style="white-space:nowrap">'+esc(String(x.qty))+'</span>':'')
-        +((x.wh||x.note||x.done)?'<br><span style="font-size:11.5px;color:'+(x.done?'#999':'#666')+'">'+esc([x.wh, x.note, x.done?('✔ '+(x.doneBy||'')+' '+inbMD(x.doneAt)):''].filter(Boolean).join(' · '))+'</span>':'')+'</span></div>'; });
+    h+='<div style="display:flex;align-items:center;gap:8px;padding:7px 10px;background:#1f6b3a;color:#fff;font-size:15px"><b style="flex:1;min-width:0">'+esc(f.sup||'거래처 미정')+' <span style="font-weight:400;font-size:12px;opacity:.9">· '+inbMD(f.ts)+' 발주 · 남은 '+rest+'/'+tot.length+'</span></b>'
+      +(f.msg?'<span onclick="inbJump(\''+esc(f.msg)+'\',\''+esc(f.room||'io')+'\')" style="cursor:pointer;font-size:12.5px;font-weight:800;white-space:nowrap;text-decoration:underline">원문</span>':'')
+      +'<span onclick="inbDelGroup(\''+esc(k)+'\')" title="이 발주 목록 전체 지우기" style="cursor:pointer;white-space:nowrap;padding-left:4px">🗑</span></div>'
+      +'<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:6px;padding:8px">';
+    items.forEach(x=>{ h+='<div onclick="inbToggle(\''+esc(x.id)+'\')" title="'+(x.done?'다시 누르면 되돌립니다':'들어왔으면 누르세요')+'" style="display:flex;gap:7px;align-items:center;padding:9px 10px;border-radius:8px;cursor:pointer;border:1.5px solid '+(x.done?'#d5dbd7':'#9fd0ad')+';background:'+(x.done?'#f4f5f4':'#f7fcf8')+';color:'+(x.done?'#999':'#1a1a1a')+'">'
+        +'<span style="font-size:19px;line-height:1;color:'+(x.done?'#1f6b3a':'#7a8a80')+'">'+(x.done?'☑':'☐')+'</span>'
+        +'<span style="flex:1;min-width:0;font-size:15px;font-weight:700;overflow-wrap:anywhere;'+(x.done?'text-decoration:line-through':'')+'">'+esc(x.name)+(x.note?' <span style="font-weight:400;font-size:11.5px;color:#777">'+esc(x.note)+'</span>':'')+'</span>'
+        +(x.qty?'<b style="font-size:15px;white-space:nowrap;color:'+(x.done?'#999':'#1a4f9c')+'">'+esc(String(x.qty))+'</b>':'')+'</div>'; });
+    h+='</div>';
   });
   h+='</div><div style="display:flex;gap:10px;justify-content:space-between;align-items:center;font-size:11.5px;color:#777;margin-top:3px"><span>※ 들어온 품목을 누르면 체크되어 목록에서 빠집니다.</span>'
     +(done.length?'<span onclick="INB_SHOWDONE=!INB_SHOWDONE;inbRender()" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">'+(INB_SHOWDONE?'체크한 것 숨기기':'✔ 체크한 것 '+done.length+'건 보기 (되돌리기)')+'</span>':'')+'</div>';
@@ -2208,19 +2209,48 @@ async function inbDelGroup(k){ const ids=Object.keys(INB).filter(id=>INB[id] && 
   const upd={}; ids.forEach(id=>{ upd['meta/inbound/'+id]=null; });
   try{ await db.ref().update(upd); if(f.msg){ try{ await msgRef(f.msg).update({inb:null, inbGrp:null}); }catch(e){} } }catch(e){ alert('삭제 실패: '+(e.message||e)); } }
 function inbJump(msgId, room){ try{ if(CUR_ROOM.id!==room) switchRoom(room); }catch(e){} setTimeout(()=>{ try{ if(document.getElementById('m_'+msgId)) jumpTo(msgId); else toast('원문이 화면에 없습니다 — 위로 올려 예전 대화를 불러온 뒤 다시 눌러 주세요', 3500); }catch(e){} }, 300); }
+/* 글로 올린 발주 읽기 (AI 없이): "발주"가 있는 줄 = 거래처, 그 아래 "품목 수량" 줄 = 품목. 숫자 없는 줄(창고 이름·인사말)은 건너뜀 */
+function inbSupNorm(s){ s=String(s||'').replace(/\s*(사장님|대표님|부장님|과장님|실장님|님)$/,'').trim(); if(/^아슬란/.test(s)) s='아슬란미트'; return s; }
+function inbParseText(text){
+  const lines=String(text||'').split(/\n/).map(x=>x.trim()).filter(Boolean); let sup=''; const items=[];
+  const Q1=/^(.+?)\s*(\d+(?:\.\d+)?\s*(?:박스|box|bx|키로|킬로|kg|개|팩|봉|마리|근|판|b|k)(?![A-Za-z]))\s*(.*)$/i, Q2=/^(.+?)\s+(\d+(?:\.\d+)?)$/;
+  lines.forEach(l=>{
+    if(/발주/.test(l)){ const t=l.replace(/발주.*$/,'').replace(/^[\s\-–—*·[\]()]+|[\s\-–—:*·[\]()]+$/g,''); if(t && !sup) sup=inbSupNorm(t); return; }
+    let m=l.match(Q1); if(m){ items.push({name:m[1].replace(/[\s\-:·]+$/,''), qty:m[2].replace(/\s+/g,''), note:(m[3]||'').trim()}); return; }
+    m=l.match(Q2); if(m) items.push({name:m[1].trim(), qty:m[2], note:''});
+  });
+  return {supplier:sup, items:items.filter(x=>x.name)};
+}
+function inbSameAsRegistered(m, sup, items){ if(!m || !m.inbGrp) return false; const cur=inbList().filter(x=>x.grp===m.inbGrp); if(!cur.length) return false;
+  return (cur[0].sup||'')===(sup||'거래처 미정') && cur.map(x=>x.name+'|'+(x.qty||'')).join('\n')===items.map(x=>x.name+'|'+(x.qty||'')).join('\n'); }
+async function inbRegister(msgId, sup, items){   // 등록(같은 메시지를 다시 읽은 경우 이전 목록 교체)
+  const m=CHAT[msgId]||{}, upd={}, now=Date.now(), grp='G'+now.toString(36), room=(function(){ try{ return roomOf(msgId).id; }catch(e){ return 'io'; } })();
+  if(m.inbGrp) Object.keys(INB).forEach(id=>{ if(INB[id] && INB[id].grp===m.inbGrp) upd['meta/inbound/'+id]=null; });
+  items.forEach((x,i)=>{ const k=db.ref('meta/inbound').push().key; upd['meta/inbound/'+k]={sup:sup||'거래처 미정', name:x.name, qty:x.qty||null, note:x.note||null, msg:msgId, room, grp, ts:now+i, by:MYNAME}; });
+  await db.ref().update(upd); try{ await msgRef(msgId).update({inb:items.length, inbGrp:grp}); }catch(e){}
+  INB_OPEN=true; inbRender(); toast('🚛 '+(sup||'거래처 미정')+' 입고 예정 '+items.length+'품목 등록 — 입출고 방 맨 위에서 체크하세요', 3500);
+}
 /* 발주 사진·글 읽기 → 확인 창 */
-async function analyzeInbound(msgId){
+async function analyzeInbound(msgId, auto){
   const m=CHAT[msgId]; if(!m || m.deleted) return;
+  if(!(m.photo && m.photo.id)){   // 글: "발주"가 들어 있는 글만, AI 없이 바로 읽어 등록
+    if(!/발주/.test(String(m.text||''))){ if(!auto) alert('글에 "발주"가 들어 있어야 입고 예정으로 읽습니다.\n예)\n법인팜 발주\n암삼겹살 3박스\n미박전지 4박스'); return; }
+    const r=inbParseText(m.text);
+    if(!r.items.length){ if(!auto) alert('품목을 찾지 못했습니다.\n한 줄에 "품목 수량"으로 적어 주세요. 예) 암삼겹살 3박스'); return; }
+    if(inbSameAsRegistered(m, r.supplier, r.items)){ if(!auto) toast('이미 같은 내용으로 등록되어 있습니다', 2500); return; }
+    if(m.inbGrp && Object.keys(INB).some(id=>INB[id] && INB[id].grp===m.inbGrp) && !confirm('이 발주는 이미 입고 예정에 등록되어 있습니다.\n바뀐 내용으로 다시 등록할까요? (이전 목록과 체크는 지워집니다)')) return;
+    try{ await inbRegister(msgId, r.supplier, r.items); }catch(e){ alert('등록 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/inbound 쓰기가 막힌 것입니다)'); }
+    return;
+  }
   if(m.inbGrp && Object.keys(INB).some(id=>INB[id] && INB[id].grp===m.inbGrp) && !confirm('이미 입고 예정으로 등록한 발주입니다.\n다시 읽으면 이전 목록(체크한 것 포함)을 지우고 새로 등록합니다. 계속할까요?')) return;
   upShow('📋 발주를 읽는 중… (5~20초)', 40);
   try{
     const p={text:String(m.text||'')};
-    if(m.photo && m.photo.id){ const pid=m.photo.id; let b64=UPLOAD_CACHE[pid], mime='image/jpeg';
+    { const pid=m.photo.id; let b64=UPLOAD_CACHE[pid], mime='image/jpeg';
       if(!b64){ if(!(PHOTO_URL&&PHOTO_TOKEN)) throw new Error('사진 서버 설정이 필요합니다');
         const res=await fetch(PHOTO_URL,{method:'POST',body:new URLSearchParams({action:'get', token:PHOTO_TOKEN, id:pid})}); const j=await res.json();
         if(!j.ok) throw new Error(j.error||'사진을 가져오지 못했습니다'); b64=j.data; mime=j.mime||mime; }
       p.data=b64; p.mime=mime; }
-    else if(!p.text.trim()) throw new Error('읽을 사진이나 글이 없습니다');
     const r=await gsCall('parseInbound', p);
     if(!r || !r.ok) throw new Error((r&&r.error)||'읽기 실패 (Apps Script 새 버전 배포 확인)');
     upHide(); inbReviewOpen(msgId, r);
@@ -2228,14 +2258,14 @@ async function analyzeInbound(msgId){
 }
 function inbSupList(){ const s=['아슬란미트','법인팜']; inbList().forEach(x=>{ if(x.sup && !s.includes(x.sup)) s.push(x.sup); }); return s.slice(0,8); }
 function inbReviewOpen(msgId, r){
-  INB_REV={msgId, sup:String(r.supplier||'').trim(), items:(r.items||[]).map(x=>({name:String(x.name||'').trim(), qty:String(x.qty==null?'':x.qty).trim(), wh:String(x.wh||'').trim(), note:String(x.note||'').trim()})).filter(x=>x.name)};
-  if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',wh:'',note:''});
+  INB_REV={msgId, sup:inbSupNorm(r.supplier), items:(r.items||[]).map(x=>({name:String(x.name||'').trim(), qty:String(x.qty==null?'':x.qty).trim(), note:String(x.note||'').trim()})).filter(x=>x.name)};
+  if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',note:''});
   inbReviewRender();
 }
 function inbReviewClose(){ INB_REV=null; const bg=document.getElementById('inbBg'); if(bg) bg.style.display='none'; }
 function inbRevSet(i,k,v){ if(!INB_REV) return; if(i<0) INB_REV.sup=v; else if(INB_REV.items[i]) INB_REV.items[i][k]=v; const b=document.getElementById('inbSaveBtn'); if(b) b.textContent='📋 '+INB_REV.items.filter(x=>String(x.name||'').trim()).length+'품목 입고 예정으로 등록'; }
-function inbRevDel(i){ INB_REV.items.splice(i,1); if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',wh:'',note:''}); inbReviewRender(); }
-function inbRevAdd(){ INB_REV.items.push({name:'',qty:'',wh:(INB_REV.items[INB_REV.items.length-1]||{}).wh||'',note:''}); inbReviewRender(); }
+function inbRevDel(i){ INB_REV.items.splice(i,1); if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',note:''}); inbReviewRender(); }
+function inbRevAdd(){ INB_REV.items.push({name:'',qty:'',note:''}); inbReviewRender(); }
 function inbRevSup(s){ INB_REV.sup=s; inbReviewRender(); }
 function inbReviewRender(){
   const v=INB_REV; if(!v) return;
@@ -2246,11 +2276,10 @@ function inbReviewRender(){
     +'<div style="font-size:12px;color:#666;margin-bottom:8px">AI가 읽은 내용입니다. 틀린 곳은 고치고, 필요 없는 줄은 ✕로 지운 뒤 등록하세요.</div>'
     +'<div style="font-size:11px;font-weight:800;color:#555;margin-bottom:2px">거래처</div><input value="'+esc(v.sup)+'" oninput="inbRevSet(-1,\'sup\',this.value)" placeholder="예: 아슬란미트" style="'+st+';width:100%">'
     +'<div style="display:flex;gap:5px;flex-wrap:wrap;margin:5px 0 10px">'+inbSupList().map(s=>'<span onclick=\'inbRevSup('+esc(JSON.stringify(s))+')\' style="cursor:pointer;border:1px solid '+(v.sup===s?'#1f6b3a':'#ccd3dc')+';background:'+(v.sup===s?'#1f6b3a':'#fff')+';color:'+(v.sup===s?'#fff':'#333')+';border-radius:14px;padding:4px 10px;font-size:12.5px;font-weight:800">'+esc(s)+'</span>').join('')+'</div>'
-    +'<div style="display:flex;gap:5px;font-size:11px;font-weight:800;color:#555;margin-bottom:2px"><span style="flex:3">품목</span><span style="flex:1.3">수량</span><span style="flex:1.6">창고·비고</span><span style="width:30px"></span></div>';
+    +'<div style="display:flex;gap:5px;font-size:11px;font-weight:800;color:#555;margin-bottom:2px"><span style="flex:3">품목</span><span style="flex:1.2">수량</span><span style="width:30px"></span></div>';
   v.items.forEach((x,i)=>{ h+='<div style="display:flex;gap:5px;margin-bottom:5px;align-items:center">'
     +'<input value="'+esc(x.name)+'" oninput="inbRevSet('+i+',\'name\',this.value)" placeholder="품목" style="'+st+';flex:3">'
-    +'<input value="'+esc(x.qty)+'" oninput="inbRevSet('+i+',\'qty\',this.value)" placeholder="10박스" style="'+st+';flex:1.3">'
-    +'<input value="'+esc(x.wh)+'" oninput="inbRevSet('+i+',\'wh\',this.value)" placeholder="창고" style="'+st+';flex:1.6">'
+    +'<input value="'+esc(x.qty)+'" oninput="inbRevSet('+i+',\'qty\',this.value)" placeholder="10박스" style="'+st+';flex:1.2">'
     +'<button type="button" onclick="inbRevDel('+i+')" style="width:30px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:8px 0;cursor:pointer">✕</button></div>'; });
   h+='<button type="button" onclick="inbRevAdd()" style="width:100%;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer;margin:2px 0 10px">＋ 품목 줄 추가</button>'
     +'<div style="display:flex;gap:6px"><button onclick="inbReviewClose()" style="flex:1;padding:12px;border:1px solid #ccd3dc;border-radius:8px;background:#fff;font-size:15px;font-weight:800;cursor:pointer">취소</button>'
@@ -2259,18 +2288,14 @@ function inbReviewRender(){
 }
 async function inbReviewSave(btn){
   const v=INB_REV; if(!v) return;
-  const items=v.items.map(x=>({name:String(x.name||'').trim(), qty:String(x.qty||'').trim(), wh:String(x.wh||'').trim(), note:String(x.note||'').trim()})).filter(x=>x.name);
+  const items=v.items.map(x=>({name:String(x.name||'').trim(), qty:String(x.qty||'').trim(), note:String(x.note||'').trim()})).filter(x=>x.name);
   if(!items.length){ alert('등록할 품목이 없습니다'); return; }
   const sup=String(v.sup||'').trim(); if(!sup && !confirm('거래처가 비어 있습니다. "거래처 미정"으로 등록할까요?')) return;
-  const m=CHAT[v.msgId]||{}, upd={}, now=Date.now(), grp='G'+now.toString(36), room=(function(){ try{ return roomOf(v.msgId).id; }catch(e){ return 'io'; } })();
-  if(m.inbGrp) Object.keys(INB).forEach(id=>{ if(INB[id] && INB[id].grp===m.inbGrp) upd['meta/inbound/'+id]=null; });      // 다시 읽은 경우 이전 목록 교체
-  items.forEach((x,i)=>{ const k=db.ref('meta/inbound').push().key; upd['meta/inbound/'+k]={sup:sup||'거래처 미정', name:x.name, qty:x.qty||null, wh:x.wh||null, note:x.note||null, msg:v.msgId, room, grp, ts:now+i, by:MYNAME}; });
   const t=btn.textContent; btn.disabled=true; btn.textContent='등록 중…';
-  try{ await db.ref().update(upd); try{ await msgRef(v.msgId).update({inb:items.length, inbGrp:grp}); }catch(e){}
-    inbReviewClose(); INB_OPEN=true; inbRender(); toast('🚛 입고 예정 '+items.length+'품목 등록 — 입출고 방 맨 위에서 체크하세요', 3500);
-  }catch(e){ alert('등록 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/inbound 쓰기가 막힌 것입니다)'); btn.disabled=false; btn.textContent=t; }
+  try{ await inbRegister(v.msgId, sup, items); inbReviewClose(); }
+  catch(e){ alert('등록 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/inbound 쓰기가 막힌 것입니다)'); btn.disabled=false; btn.textContent=t; }
 }
-function inbAuto(msgId, text){ try{ if(CUR_ROOM.id==='io' && /발주/.test(String(text||''))) setTimeout(()=>analyzeInbound(msgId), 700); }catch(e){} }
+function inbAuto(msgId, text){ try{ const rid=(function(){ try{ return roomOf(msgId).id; }catch(e){ return CUR_ROOM.id; } })(); if((rid==='io' || CUR_ROOM.id==='io') && /발주/.test(String(text||''))) setTimeout(()=>analyzeInbound(msgId, true), 700); }catch(e){} }
 
 /* ========== [v7.28] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
@@ -3234,6 +3259,11 @@ function bubbleHtml(id,m){
         +'style="border:'+(m.inb?'1px solid #9fd0ad':'1px solid #1f6b3a')+';background:'+(m.inb?'#e7f2ea':'#fff')+';color:#1f6b3a;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:800;cursor:pointer;width:100%">'
         +(m.inb?'📋 입고 예정 '+esc(String(m.inb))+'품목 등록됨 · 다시 읽기':'📋 입고 예정으로 등록 (발주 사진)')+'</button></div>';
   }
+  if(!(m.photo && m.photo.id) && !m.file && !m.sys && !m.deleted && roomOf(id).id==='io' && /발주/.test(String(m.text||''))){   // v7.29: '발주' 글 → 입고 예정
+    body+='<div style="margin-top:5px"><button onclick="event.stopPropagation();analyzeInbound(\''+esc(id)+'\')" '
+        +'style="border:'+(m.inb?'1px solid #9fd0ad':'1px solid #1f6b3a')+';background:'+(m.inb?'#e7f2ea':'#fff')+';color:#1f6b3a;border-radius:8px;padding:6px 10px;font-size:12.5px;font-weight:800;cursor:pointer;width:100%">'
+        +(m.inb?'📋 입고 예정 '+esc(String(m.inb))+'품목 등록됨':'📋 입고 예정으로 등록')+'</button></div>';
+  }
   if(m.file && m.file.id){
     body+='<a href="https://drive.google.com/file/d/'+esc(m.file.id)+'/view" target="_blank" onclick="event.stopPropagation()" '
         +'style="display:inline-block;padding:8px 10px;background:#f4f1ea;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--ink);font-weight:700">📎 '
@@ -3666,6 +3696,7 @@ async function saveEditMsg(id){
     const tok=newTok();
     if(roomOf(id).parse) pqSet(id);
     await msgRef(id).update({text:nv, edited:1, status:(roomOf(id).parse?'parsing':null), orders:null, lock:tok, lockAt:Date.now()});
+    try{ inbAuto(id, nv); }catch(e){}   // v7.29: 고친 글에 '발주'가 있으면 입고 예정 다시 읽기
     if(roomOf(id).parse) await processMessage(id, Object.assign({}, m, {text:nv}), tok);
   }catch(e){ alert('수정 실패: '+e.message); }
 }
@@ -3762,7 +3793,7 @@ async function sendMsg(){
   const rTo=REPLY_TO; clearReply();
   btn.disabled=false;
   sendPushOut(text);                                                    // 📲 다른 기기들에 시스템 푸시
-  if(/\n/.test(text)) inbAuto(ref.key, text);                           // v7.26: 입출고 방에 '발주' 글(여러 줄) → 입고 예정으로 읽기
+  inbAuto(ref.key, text);                                               // v7.29: 입출고 방 글에 '발주'가 있으면 입고 예정으로 바로 등록
   if(selfParse) processMessage(ref.key, Object.assign({},msg,{replyTo:rTo||null}), tok);   // 자동처리 화면 없을 때만 내가 파싱
 }
 
@@ -4425,8 +4456,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.28';
-const APP_BUILD=728;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.29';
+const APP_BUILD=729;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
