@@ -11,18 +11,18 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.25 — 2026-12-15
+  신화미트 주문방 (chat.html) v7.28 — 2026-12-15
   (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.28: 🏭 생산 입력 — ERP 상품코드. 투입·생산 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json)에서 고르면
+           생산일지 시트 P·Q열에 SM 상품코드(smCode, 앞 0 포함)가 함께 저장됨(생산봇용). 단어·초성·코드로 검색,
+           같은 이름에 코드가 여러 개면 원산지·등급·코드를 보고 고름. 코드 없는 이름은 빨간 경고 + 저장 전 확인. (Code.gs v8.2 필요)
+  · v7.26: 🚛 입고 예정 품목 — 입출고 방에 올린 발주 사진(카톡 캡처·표)이나 글을 AI가 읽어 방 맨 위에 체크 목록으로 표시.
+           사진 아래 [📋 입고 예정으로 등록] 또는 설명·글에 "발주"가 있으면 자동 → 확인 창에서 고친 뒤 등록.
+           들어온 품목을 누르면 체크되어 목록에서 빠짐(되돌리기 가능). 거래처별로 묶어 표시. (Code.gs v8.0 필요)
   · v7.25: 🏭 생산 입력·수정 — 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨(없는 줄 번호를 알려 줌).
   · v7.24: 🏭 생산 입력 탭 — 날짜가 오늘이 아니면 빨간 경고와 [오늘로 바꾸기], 저장 전에 한 번 더 물어봄
            (원료·계획 탭에서 다음 날을 보다가 그대로 입력해 다른 날짜로 저장되던 것 방지).
            시트의 생산일지 시간이 9시간 이르게 보이던 것은 Code.gs v7.9에서 고침.
-  · v7.23: 업무요청·원료 요청 팝업이 계속 뜨던 문제 — 한 번 본 요청은 쪽지에 '확인함'으로 기록(계정 기준)해
-           새로고침·브라우저 기록 삭제·다른 기기 접속에도 다시 뜨지 않음. 보낸 사람 쪽에는 '👁 확인함' 표시.
-           원료 요청을 다시 보내면 같은 작업일의 이전 요청은 자동으로 닫힘.
-  · v7.22: 🏭 생산 · 한 건에 다른 품목도 함께 투입 — 입력·수정·📦 원료 탭에 [＋ 다른 품목 추가](줄마다 품목명, 한 건으로 저장·수율 합산).
-           1층 준비 원료를 다른 기계에서도 사용 — 입력 탭 '📦 1층 준비 원료 가져오기'(육절기 요청분을 골절기에서, 박스 중량 X로 꺼내 둔 것 포함).
-           이미 가져다 쓴 준비 줄은 다시 채워지지 않음. (Code.gs v7.8 필요)
 -->
 <style>
   :root{
@@ -1604,7 +1604,8 @@ function prodIoBar(){
   if(CUR_ROOM.id!=='io'){ if(bar) bar.style.display='none'; return; }
   if(!bar){ bar=document.createElement('div'); bar.id='prodIoBar'; bar.style.cssText='padding:6px 8px;background:#fff7e6;border-bottom:1px solid #e6c98a'; const tabs=document.getElementById('roomTabs'); if(tabs) tabs.insertAdjacentElement('afterend',bar); }
   bar.style.display='block';
-  bar.innerHTML='<button onclick="prodOpenPrep()" style="width:100%;border:1px solid #b35c00;background:#fff;color:#b35c00;border-radius:7px;padding:8px;font-weight:800;font-size:14px;cursor:pointer">📦 2층 원료 요청 보기 · 준비(계근) 입력</button>';
+  bar.innerHTML='<button onclick="prodOpenPrep()" style="width:100%;border:1px solid #b35c00;background:#fff;color:#b35c00;border-radius:7px;padding:8px;font-weight:800;font-size:14px;cursor:pointer">📦 2층 원료 요청 보기 · 준비(계근) 입력</button><div id="inbPanel"></div>';
+  try{ inbRender(); }catch(e){}   // v7.26: 입고 예정 품목 체크 목록
 }
 function renderRoomTabs(){
   const el=document.getElementById('roomTabs'); if(!el) return;
@@ -2163,8 +2164,117 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.25] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.26] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
+   · 사진 아래 [📋 입고 예정으로 등록] 또는 설명·글에 "발주"가 있으면 자동으로 읽음 → 확인 창에서 고친 뒤 등록
+   · 저장: meta/inbound/{id} = {sup(거래처), name, qty, wh(창고), msg(원문 메시지), grp(한 번에 등록한 묶음), ts, by, done, doneAt, doneBy}
+   · 목록에서 품목을 누르면 체크(입고됨) → 목록에서 빠짐. [체크한 것 보기]에서 다시 누르면 되돌림. 체크 후 7일 지나면 자동 삭제 */
+let INB={}, INB_SHOWDONE=false, INB_REV=null;
+let INB_OPEN=(function(){ try{ return localStorage.getItem('inb_open')!=='0'; }catch(e){ return true; } })();
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t);
+  db.ref('meta/inbound').on('value', s=>{ INB=s.val()||{}; try{ inbClean(); inbRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>120) clearInterval(t); }, 500); })();
+function inbList(){ return Object.keys(INB||{}).map(id=>Object.assign({id}, INB[id])).filter(x=>x && x.name).sort((a,b)=>(a.ts||0)-(b.ts||0)); }
+function inbClean(){ const lim=Date.now()-7*86400000, upd={}; Object.keys(INB||{}).forEach(id=>{ const x=INB[id]; if(x && x.done && (x.doneAt||0)<lim) upd['meta/inbound/'+id]=null; }); if(Object.keys(upd).length) db.ref().update(upd).catch(()=>{}); }
+function inbRender(){ const el=document.getElementById('inbPanel'); if(!el) return; const sc=el.querySelector('#inbScroll'), keep=sc?sc.scrollTop:0; el.innerHTML=inbBarHtml(); const s2=el.querySelector('#inbScroll'); if(s2) s2.scrollTop=keep; }
+function inbOpenToggle(){ INB_OPEN=!INB_OPEN; try{ localStorage.setItem('inb_open', INB_OPEN?'1':'0'); }catch(e){} inbRender(); }
+function inbMD(ts){ const d=new Date(ts||0); return (d.getMonth()+1)+'/'+d.getDate(); }
+function inbBarHtml(){
+  const all=inbList(), left=all.filter(x=>!x.done), done=all.filter(x=>x.done);
+  if(!all.length) return '<div style="margin-top:6px;font-size:12px;color:#777">🚛 입고 예정 품목이 없습니다 — 발주 사진을 올리고 사진 아래 <b>[📋 입고 예정으로 등록]</b>을 누르면 여기에 체크 목록이 생깁니다. (설명에 "발주"라고 적으면 자동)</div>';
+  const cnt={}; left.forEach(x=>{ const s=x.sup||'거래처 미정'; cnt[s]=(cnt[s]||0)+1; });
+  let h='<div onclick="inbOpenToggle()" style="margin-top:6px;display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid #1f6b3a;border-radius:7px;background:#f3faf5;cursor:pointer;font-size:14px;font-weight:800;color:#1f6b3a">'
+    +'<span style="flex:1;min-width:0">🚛 입고 예정 '+left.length+'품목'+(left.length?' <span style="font-weight:400;font-size:12px;color:#444">('+Object.keys(cnt).map(s=>esc(s)+' '+cnt[s]).join(' · ')+')</span>':' <span style="font-weight:400;font-size:12px;color:#444">— 모두 입고됨 ✅</span>')+'</span><span>'+(INB_OPEN?'▲ 접기':'▼ 펼치기')+'</span></div>';
+  if(!INB_OPEN) return h;
+  const groups=new Map(); (INB_SHOWDONE?all:left).forEach(x=>{ const k=x.grp||x.id; if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(x); });
+  h+='<div id="inbScroll" style="max-height:42vh;overflow:auto;-webkit-overflow-scrolling:touch;border:1px solid #cfe3d5;border-top:none;border-radius:0 0 7px 7px;background:#fff">';
+  if(!groups.size) h+='<div style="padding:10px;font-size:13px;color:#666">남은 입고 예정 품목이 없습니다.</div>';
+  groups.forEach((items,k)=>{ const f=items[0], tot=all.filter(x=>(x.grp||x.id)===k), rest=tot.filter(x=>!x.done).length;
+    h+='<div style="display:flex;align-items:center;gap:6px;padding:6px 8px;background:#eef5f0;border-top:1px solid #cfe3d5;font-size:13px"><b style="flex:1;min-width:0">'+esc(f.sup||'거래처 미정')+' <span style="font-weight:400;color:#555">· '+inbMD(f.ts)+' 등록 · 남은 '+rest+'/'+tot.length+'</span></b>'
+      +(f.msg?'<span onclick="inbJump(\''+esc(f.msg)+'\',\''+esc(f.room||'io')+'\')" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">원문 보기</span>':'')
+      +'<span onclick="inbDelGroup(\''+esc(k)+'\')" title="이 발주 목록 전체 지우기" style="cursor:pointer;color:#b23b32;font-weight:800;white-space:nowrap;padding-left:6px">🗑</span></div>';
+    items.forEach(x=>{ h+='<div onclick="inbToggle(\''+esc(x.id)+'\')" style="display:flex;gap:9px;align-items:center;padding:9px 8px;border-top:1px solid #eef1f0;cursor:pointer;'+(x.done?'background:#fafafa;color:#999':'')+'">'
+        +'<span style="font-size:21px;line-height:1;width:24px;text-align:center;color:'+(x.done?'#1f6b3a':'#888')+'">'+(x.done?'☑':'☐')+'</span>'
+        +'<span style="flex:1;min-width:0;font-size:15px;'+(x.done?'text-decoration:line-through':'')+'"><b>'+esc(x.name)+'</b>'+(x.qty?' <span style="white-space:nowrap">'+esc(String(x.qty))+'</span>':'')
+        +((x.wh||x.note||x.done)?'<br><span style="font-size:11.5px;color:'+(x.done?'#999':'#666')+'">'+esc([x.wh, x.note, x.done?('✔ '+(x.doneBy||'')+' '+inbMD(x.doneAt)):''].filter(Boolean).join(' · '))+'</span>':'')+'</span></div>'; });
+  });
+  h+='</div><div style="display:flex;gap:10px;justify-content:space-between;align-items:center;font-size:11.5px;color:#777;margin-top:3px"><span>※ 들어온 품목을 누르면 체크되어 목록에서 빠집니다.</span>'
+    +(done.length?'<span onclick="INB_SHOWDONE=!INB_SHOWDONE;inbRender()" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">'+(INB_SHOWDONE?'체크한 것 숨기기':'✔ 체크한 것 '+done.length+'건 보기 (되돌리기)')+'</span>':'')+'</div>';
+  return h;
+}
+async function inbToggle(id){ const x=INB[id]; if(!x) return;
+  try{ await db.ref('meta/inbound/'+id).update(x.done?{done:null, doneAt:null, doneBy:null}:{done:1, doneAt:Date.now(), doneBy:MYNAME}); if(!x.done) toast('✔ 입고 체크: '+x.name+(x.qty?' '+x.qty:'')+' — 잘못 눌렀으면 [체크한 것 보기]에서 되돌리세요', 3000); }
+  catch(e){ alert('저장 실패: '+(e.message||e)); } }
+async function inbDelGroup(k){ const ids=Object.keys(INB).filter(id=>INB[id] && (INB[id].grp||id)===k); if(!ids.length) return;
+  const f=INB[ids[0]]; if(!confirm((f.sup||'거래처 미정')+' 발주 목록 '+ids.length+'품목을 모두 지울까요?\n(체크한 것 포함 · 채팅의 사진·글은 그대로 남습니다)')) return;
+  const upd={}; ids.forEach(id=>{ upd['meta/inbound/'+id]=null; });
+  try{ await db.ref().update(upd); if(f.msg){ try{ await msgRef(f.msg).update({inb:null, inbGrp:null}); }catch(e){} } }catch(e){ alert('삭제 실패: '+(e.message||e)); } }
+function inbJump(msgId, room){ try{ if(CUR_ROOM.id!==room) switchRoom(room); }catch(e){} setTimeout(()=>{ try{ if(document.getElementById('m_'+msgId)) jumpTo(msgId); else toast('원문이 화면에 없습니다 — 위로 올려 예전 대화를 불러온 뒤 다시 눌러 주세요', 3500); }catch(e){} }, 300); }
+/* 발주 사진·글 읽기 → 확인 창 */
+async function analyzeInbound(msgId){
+  const m=CHAT[msgId]; if(!m || m.deleted) return;
+  if(m.inbGrp && Object.keys(INB).some(id=>INB[id] && INB[id].grp===m.inbGrp) && !confirm('이미 입고 예정으로 등록한 발주입니다.\n다시 읽으면 이전 목록(체크한 것 포함)을 지우고 새로 등록합니다. 계속할까요?')) return;
+  upShow('📋 발주를 읽는 중… (5~20초)', 40);
+  try{
+    const p={text:String(m.text||'')};
+    if(m.photo && m.photo.id){ const pid=m.photo.id; let b64=UPLOAD_CACHE[pid], mime='image/jpeg';
+      if(!b64){ if(!(PHOTO_URL&&PHOTO_TOKEN)) throw new Error('사진 서버 설정이 필요합니다');
+        const res=await fetch(PHOTO_URL,{method:'POST',body:new URLSearchParams({action:'get', token:PHOTO_TOKEN, id:pid})}); const j=await res.json();
+        if(!j.ok) throw new Error(j.error||'사진을 가져오지 못했습니다'); b64=j.data; mime=j.mime||mime; }
+      p.data=b64; p.mime=mime; }
+    else if(!p.text.trim()) throw new Error('읽을 사진이나 글이 없습니다');
+    const r=await gsCall('parseInbound', p);
+    if(!r || !r.ok) throw new Error((r&&r.error)||'읽기 실패 (Apps Script 새 버전 배포 확인)');
+    upHide(); inbReviewOpen(msgId, r);
+  }catch(e){ upHide(); alert('발주 읽기 실패: '+(e.message||e)); }
+}
+function inbSupList(){ const s=['아슬란미트','법인팜']; inbList().forEach(x=>{ if(x.sup && !s.includes(x.sup)) s.push(x.sup); }); return s.slice(0,8); }
+function inbReviewOpen(msgId, r){
+  INB_REV={msgId, sup:String(r.supplier||'').trim(), items:(r.items||[]).map(x=>({name:String(x.name||'').trim(), qty:String(x.qty==null?'':x.qty).trim(), wh:String(x.wh||'').trim(), note:String(x.note||'').trim()})).filter(x=>x.name)};
+  if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',wh:'',note:''});
+  inbReviewRender();
+}
+function inbReviewClose(){ INB_REV=null; const bg=document.getElementById('inbBg'); if(bg) bg.style.display='none'; }
+function inbRevSet(i,k,v){ if(!INB_REV) return; if(i<0) INB_REV.sup=v; else if(INB_REV.items[i]) INB_REV.items[i][k]=v; const b=document.getElementById('inbSaveBtn'); if(b) b.textContent='📋 '+INB_REV.items.filter(x=>String(x.name||'').trim()).length+'품목 입고 예정으로 등록'; }
+function inbRevDel(i){ INB_REV.items.splice(i,1); if(!INB_REV.items.length) INB_REV.items.push({name:'',qty:'',wh:'',note:''}); inbReviewRender(); }
+function inbRevAdd(){ INB_REV.items.push({name:'',qty:'',wh:(INB_REV.items[INB_REV.items.length-1]||{}).wh||'',note:''}); inbReviewRender(); }
+function inbRevSup(s){ INB_REV.sup=s; inbReviewRender(); }
+function inbReviewRender(){
+  const v=INB_REV; if(!v) return;
+  let bg=document.getElementById('inbBg');
+  if(!bg){ bg=document.createElement('div'); bg.id='inbBg'; bg.style.cssText='display:none;position:fixed;inset:0;z-index:370;background:rgba(0,0,0,.45);align-items:center;justify-content:center;padding:10px'; bg.innerHTML='<div id="inbBox" style="background:#fff;border-radius:12px;width:min(520px,100%);max-height:88vh;overflow:auto;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.3)"></div>'; document.body.appendChild(bg); }
+  const st='box-sizing:border-box;font-size:15px;padding:8px 7px;border:1px solid #ccd3dc;border-radius:6px;min-width:0;background:#fff';
+  let h='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:16px">📋 입고 예정 등록 — 읽은 내용 확인</b><button onclick="inbReviewClose()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button></div>'
+    +'<div style="font-size:12px;color:#666;margin-bottom:8px">AI가 읽은 내용입니다. 틀린 곳은 고치고, 필요 없는 줄은 ✕로 지운 뒤 등록하세요.</div>'
+    +'<div style="font-size:11px;font-weight:800;color:#555;margin-bottom:2px">거래처</div><input value="'+esc(v.sup)+'" oninput="inbRevSet(-1,\'sup\',this.value)" placeholder="예: 아슬란미트" style="'+st+';width:100%">'
+    +'<div style="display:flex;gap:5px;flex-wrap:wrap;margin:5px 0 10px">'+inbSupList().map(s=>'<span onclick=\'inbRevSup('+esc(JSON.stringify(s))+')\' style="cursor:pointer;border:1px solid '+(v.sup===s?'#1f6b3a':'#ccd3dc')+';background:'+(v.sup===s?'#1f6b3a':'#fff')+';color:'+(v.sup===s?'#fff':'#333')+';border-radius:14px;padding:4px 10px;font-size:12.5px;font-weight:800">'+esc(s)+'</span>').join('')+'</div>'
+    +'<div style="display:flex;gap:5px;font-size:11px;font-weight:800;color:#555;margin-bottom:2px"><span style="flex:3">품목</span><span style="flex:1.3">수량</span><span style="flex:1.6">창고·비고</span><span style="width:30px"></span></div>';
+  v.items.forEach((x,i)=>{ h+='<div style="display:flex;gap:5px;margin-bottom:5px;align-items:center">'
+    +'<input value="'+esc(x.name)+'" oninput="inbRevSet('+i+',\'name\',this.value)" placeholder="품목" style="'+st+';flex:3">'
+    +'<input value="'+esc(x.qty)+'" oninput="inbRevSet('+i+',\'qty\',this.value)" placeholder="10박스" style="'+st+';flex:1.3">'
+    +'<input value="'+esc(x.wh)+'" oninput="inbRevSet('+i+',\'wh\',this.value)" placeholder="창고" style="'+st+';flex:1.6">'
+    +'<button type="button" onclick="inbRevDel('+i+')" style="width:30px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:8px 0;cursor:pointer">✕</button></div>'; });
+  h+='<button type="button" onclick="inbRevAdd()" style="width:100%;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer;margin:2px 0 10px">＋ 품목 줄 추가</button>'
+    +'<div style="display:flex;gap:6px"><button onclick="inbReviewClose()" style="flex:1;padding:12px;border:1px solid #ccd3dc;border-radius:8px;background:#fff;font-size:15px;font-weight:800;cursor:pointer">취소</button>'
+    +'<button id="inbSaveBtn" onclick="inbReviewSave(this)" style="flex:2.4;padding:12px;border:none;border-radius:8px;background:#1f6b3a;color:#fff;font-size:15px;font-weight:800;cursor:pointer">📋 '+v.items.filter(x=>String(x.name||'').trim()).length+'품목 입고 예정으로 등록</button></div>';
+  document.getElementById('inbBox').innerHTML=h; bg.style.display='flex';
+}
+async function inbReviewSave(btn){
+  const v=INB_REV; if(!v) return;
+  const items=v.items.map(x=>({name:String(x.name||'').trim(), qty:String(x.qty||'').trim(), wh:String(x.wh||'').trim(), note:String(x.note||'').trim()})).filter(x=>x.name);
+  if(!items.length){ alert('등록할 품목이 없습니다'); return; }
+  const sup=String(v.sup||'').trim(); if(!sup && !confirm('거래처가 비어 있습니다. "거래처 미정"으로 등록할까요?')) return;
+  const m=CHAT[v.msgId]||{}, upd={}, now=Date.now(), grp='G'+now.toString(36), room=(function(){ try{ return roomOf(v.msgId).id; }catch(e){ return 'io'; } })();
+  if(m.inbGrp) Object.keys(INB).forEach(id=>{ if(INB[id] && INB[id].grp===m.inbGrp) upd['meta/inbound/'+id]=null; });      // 다시 읽은 경우 이전 목록 교체
+  items.forEach((x,i)=>{ const k=db.ref('meta/inbound').push().key; upd['meta/inbound/'+k]={sup:sup||'거래처 미정', name:x.name, qty:x.qty||null, wh:x.wh||null, note:x.note||null, msg:v.msgId, room, grp, ts:now+i, by:MYNAME}; });
+  const t=btn.textContent; btn.disabled=true; btn.textContent='등록 중…';
+  try{ await db.ref().update(upd); try{ await msgRef(v.msgId).update({inb:items.length, inbGrp:grp}); }catch(e){}
+    inbReviewClose(); INB_OPEN=true; inbRender(); toast('🚛 입고 예정 '+items.length+'품목 등록 — 입출고 방 맨 위에서 체크하세요', 3500);
+  }catch(e){ alert('등록 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/inbound 쓰기가 막힌 것입니다)'); btn.disabled=false; btn.textContent=t; }
+}
+function inbAuto(msgId, text){ try{ if(CUR_ROOM.id==='io' && /발주/.test(String(text||''))) setTimeout(()=>analyzeInbound(msgId), 700); }catch(e){} }
+
+/* ========== [v7.28] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.28: ERP 상품코드 — 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json, smCode)에서 고르면 생산일지에 투입·생산 상품코드(앞 0 포함)가 함께 저장됨(생산봇용). 같은 이름은 원산지·등급·코드로 구분
    v7.25: 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨
    v7.24: 입력 탭 — 날짜가 오늘이 아니면 빨간 경고 + 저장 전에 한 번 물어봄(다른 날짜로 잘못 저장되는 것 방지)
    v7.23: 요청을 다시 보내면 같은 작업일의 이전 요청 쪽지는 자동으로 닫음(쌓여서 계속 뜨지 않게)
@@ -2186,7 +2296,7 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
    v7.06: 계산기 [.] 대신 [00.00] 키 — 누르면 소수점 자동(00.00 ↔ 0.00 전환)
    v7.05: 계획 = 품목/수량/단위/스펙 칸 분리 + 누적 자동완성 · 🧮 계산기(박스 수·중량 넘기기) · 📷 이력번호 바코드 스캔 · 이력번호 여러 개 · 일지 JPG 공유 */
 function prodBlankForm(){ return {inName:'', outName:'', outBox:'', outKg:'', memo:'', plan:'', ins:[{lot:'',box:'',kg:''}]}; }
-let PROD={date:'', tab:'in', rows:[], plan:[], prep:[], prepEd:{}, hist:[], names:[], planMap:{}, prev:null, busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
+let PROD={date:'', tab:'in', rows:[], plan:[], prep:[], prepEd:{}, hist:[], names:[], planMap:{}, prev:null, items:[], itemsVer:'', busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
 function prodF(){ return (PROD.tab==='edit' && PROD.eform) ? PROD.eform : PROD.form; }   // 지금 화면이 다루는 입력틀 (새 입력 / 수정)
 function prodLS(k,v){ try{ if(v===undefined) return localStorage.getItem('prod_'+k)||''; localStorage.setItem('prod_'+k,v); }catch(e){ return ''; } }
 function prodInRoom(){ try{ return typeof CUR_ROOM!=='undefined' && CUR_ROOM.id==='prod'; }catch(e){ return false; } }
@@ -2210,8 +2320,8 @@ function prodLeaveRoom(){ prodEmbed(false); const bg=document.getElementById('pr
 function prodOldChat(){ PROD.keepRoom=true; prodEmbed(false); document.getElementById('prodBg').classList.remove('on'); prodSugHide(); toast('예전 생산방 대화입니다 — 위의 [🏭 생산] 버튼을 누르면 생산 화면으로 돌아갑니다', 4000); }
 async function prodLoad(){
   PROD.busy=true; prodRender();
-  try{ const r=await gsCall('prodList',{date:PROD.date},{timeout:40000});
-    if(r&&r.ok){ PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prep=r.prep||[]; PROD.prev=r.prev||null; if(!PROD.planDirty) PROD.planEd=null; }
+  try{ const r=await gsCall('prodList',{date:PROD.date, iv:PROD.itemsVer||''},{timeout:40000});
+    if(r&&r.ok){ if(r.items){ PROD.items=prodItemsIn(r.items); PROD.itemsVer=r.itemsVer||''; } PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prep=r.prep||[]; PROD.prev=r.prev||null; if(!PROD.planDirty) PROD.planEd=null; }
     else throw new Error((r&&r.error)||'응답 없음');
   }catch(e){ toast('생산 내역을 불러오지 못했습니다: '+(e.message||e)+' (Apps Script 새 버전 배포 확인)', 5000); }
   PROD.busy=false; prodRender();
@@ -2259,11 +2369,34 @@ function prodRender(){
 const PROD_IN='width:100%;box-sizing:border-box;font-size:16px;padding:9px 8px;border:1px solid var(--line);border-radius:7px;background:#fff';
 const PROD_BTN='border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;cursor:pointer';
 function prodField(lab,inner,w){ return '<label style="display:block;flex:'+(w||1)+';min-width:0"><span style="display:block;font-size:11px;font-weight:800;color:#555;margin-bottom:2px">'+lab+'</span>'+inner+'</label>'; }
-function prodInp(path,val,extra){ return '<input value="'+esc(val==null?'':String(val))+'" oninput="prodSetF(\''+path+'\',this.value)" '+(extra||'')+' style="'+PROD_IN+'">'; }
-function prodSetF(path,v){ const f=prodF(); const m=path.match(/^ins\.(\d+)\.(\w+)$/); if(m){ if(f.ins[+m[1]]) f.ins[+m[1]][m[2]]=v; } else f[path]=v;
-  if(path==='inName' && PROD.tab==='in') prodPlanAuto(f);  const el=document.getElementById('prodInSum'); if(el) el.textContent='투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg'; }
+function prodInp(path,val,extra){ return '<input value="'+esc(val==null?'':String(val))+'" oninput="prodSetF(\''+path+'\',this.value,this)" '+(extra||'')+' style="'+PROD_IN+'">'; }
+/* ----- [v7.28] ERP 상품코드: PROD.items = [{code(=smCode, 앞 0 포함), name, origin, grade}] — 서버가 [코드,이름,원산지,등급] 배열로 내려보냄 ----- */
+function prodItemsIn(a){ return (a||[]).map(x=>Array.isArray(x)?{code:String(x[0]||''), name:String(x[1]||''), origin:String(x[2]||''), grade:String(x[3]||'')}:x).filter(x=>x&&x.code&&x.name); }
+function prodItemInfo(code){ const it=(PROD.items||[]).find(x=>x.code===code); return it?[it.origin,it.grade].filter(Boolean).join(' · '):''; }
+function prodItemsByName(n){ n=String(n||'').trim(); return n?(PROD.items||[]).filter(x=>x.name===n):[]; }
+function prodCodeOf(n){ const l=prodItemsByName(n); return l.length===1?l[0].code:''; }     // 이름이 하나뿐일 때만 자동으로 코드 연결
+function prodCodeTag(name,code,optional){
+  if(!(PROD.items||[]).length) return ''; name=String(name||'').trim(); if(!name) return '';
+  if(code){ const inf=prodItemInfo(code); return '<span style="color:#1f6b3a;font-weight:800">✔ ERP 상품코드 '+esc(code)+(inf?' <span style="font-weight:400">('+esc(inf)+')</span>':'')+'</span>'; }
+  const n=prodItemsByName(name).length;
+  return '<span style="color:#b23b32;font-weight:800">⚠ '+(n>1?'같은 이름의 상품이 '+n+'개 있습니다 — 칸을 눌러 원산지·등급·코드를 보고 골라 주세요':'ERP 상품 목록에 없는 이름입니다 — 목록에서 고르면 상품코드가 들어갑니다')+'</span>';
+}
+function prodCodeTagBox(id,name,code){ return '<div id="pct_'+id+'" style="font-size:11.5px;margin-top:3px">'+prodCodeTag(name,code)+'</div>'; }
+function prodFillCodes(f){   // 이름이 프로그램으로 바뀐 경우(계획 선택·준비 원료 가져오기 등) 코드를 다시 맞춤
+  if(!f) return;
+  if(f._icn!==f.inName){ f.inCode=prodCodeOf(f.inName); f._icn=f.inName; }
+  if(f._ocn!==f.outName){ f.outCode=prodCodeOf(f.outName); f._ocn=f.outName; }
+  (f.ins||[]).forEach(x=>{ if(x.other && x._cn!==x.name){ x.code=prodCodeOf(x.name); x._cn=x.name; } });
+}
+function prodSetF(path,v,el){ const f=prodF(); const m=path.match(/^ins\.(\d+)\.(\w+)$/); if(m){ if(f.ins[+m[1]]) f.ins[+m[1]][m[2]]=v; } else f[path]=v;
+  if(path==='inName' || path==='outName' || (m && m[2]==='name')){   // v7.27: 목록에서 고른 이름이면 그 코드, 직접 친 이름이면 같은 이름이 하나일 때만 코드
+    if(el && el.dataset && el.dataset.pick!==v){ delete el.dataset.pick; delete el.dataset.code; }   // 고른 뒤 글자를 바꾸면 고른 것은 무효
+    const code=(el && el.dataset && el.dataset.pick===v)?(el.dataset.code||''):prodCodeOf(v);
+    if(path==='inName'){ f.inCode=code; f._icn=v; } else if(path==='outName'){ f.outCode=code; f._ocn=v; } else if(f.ins[+m[1]]){ f.ins[+m[1]].code=code; f.ins[+m[1]]._cn=v; }
+    const t=document.getElementById('pct_'+path.replace(/\./g,'_')); if(t) t.innerHTML=prodCodeTag(v,code); }
+  if(path==='inName' && PROD.tab==='in') prodPlanAuto(f);  const sm=document.getElementById('prodInSum'); if(sm) sm.textContent='투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg'; }
 function prodFormHtml(edit){
-  const f=edit?PROD.eform:PROD.form, mc=edit?(f.machine||'육절기'):prodMachine(), sh=edit?(f.shift||'오전'):(prodLS('shift_'+PROD.date)||prodShiftNow());
+  const f=edit?PROD.eform:PROD.form; prodFillCodes(f); const mc=edit?(f.machine||'육절기'):prodMachine(), sh=edit?(f.shift||'오전'):(prodLS('shift_'+PROD.date)||prodShiftNow());
   const seg=(cur,vals,fn)=>'<div style="display:flex;gap:4px">'+vals.map(v=>'<button type="button" onclick="'+fn+'(\''+v+'\')" style="flex:1;padding:9px 2px;border:2px solid '+(cur===v?'#1a4f9c':'var(--line)')+';background:'+(cur===v?'#1a4f9c':'#fff')+';color:'+(cur===v?'#fff':'#333')+';border-radius:7px;font-weight:800;font-size:14px;cursor:pointer">'+v+'</button>').join('')+'</div>';
   const plans=PROD.plan.filter(p=>!p.machine||p.machine===mc);
   const sec=(t)=>'<div style="font-size:12px;font-weight:800;color:#1a4f9c;margin:12px 0 6px;padding-bottom:3px;border-bottom:2px solid #1a4f9c">'+t+'</div>';
@@ -2273,10 +2406,10 @@ function prodFormHtml(edit){
   else h+=prodDateWarnHtml()+prodPlanListHtml(mc, f)+prodPrepTakeHtml(mc);
   // ── 투입
   h+=sec('① 투입 (원료)')+(edit?'':'<div id="prodPlanChip">'+prodPlanChipHtml(f)+'</div>');
-  h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+'<div style="font-size:11px;color:#777;margin-top:3px">※ 단어나 초성을 치면 그동안 쓴 이름이 아래에 뜹니다. 눌러서 고르세요.</div></div>';
+  h+='<div style="margin-bottom:8px">'+prodField('투입 상품명',prodInp('inName',f.inName,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 목전지, ㄷㅁㅈ)"'))+prodCodeTagBox('inName',f.inName,f.inCode)+'<div style="font-size:11px;color:#777;margin-top:3px">※ 단어·초성·상품코드를 치면 '+((PROD.items||[]).length?'<b>ERP 상품 목록</b>이':'그동안 쓴 이름이')+' 아래에 뜹니다. 눌러서 고르세요.'+((PROD.items||[]).length?' (골라야 상품코드가 같이 저장됩니다)':'')+'</div></div>';
   f.ins.forEach((x,i)=>{
     h+='<div style="border:1px solid '+(x.other?'#e0b96a':'var(--line)')+';border-radius:8px;padding:8px;margin-bottom:6px;background:'+(x.other?'#fffaf0':'#f8fafc')+'">'
-      +(x.other?'<div style="margin-bottom:6px">'+prodField('다른 품목명 (위 투입 상품과 다른 원료)',prodInp('ins.'+i+'.name',x.name,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 앞다리, ㅇㄷㄹ)"'))+'</div>':'')
+      +(x.other?'<div style="margin-bottom:6px">'+prodField('다른 품목명 (위 투입 상품과 다른 원료)',prodInp('ins.'+i+'.name',x.name,'data-sug="name" autocomplete="off" placeholder="단어나 초성 (예: 앞다리, ㅇㄷㄹ)"'))+prodCodeTagBox('ins_'+i+'_name',x.name,x.code)+'</div>':'')
       +'<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:6px">'+prodField('이력번호'+(f.ins.length>1?' '+(i+1):''),prodInp('ins.'+i+'.lot',x.lot,'inputmode="numeric" placeholder="[📷 스캔]을 눌러 바코드를 찍으세요"'),3)
         +'<button type="button" onclick="prodScan('+i+')" style="'+PROD_BTN+';padding:9px 10px;font-size:14px;white-space:nowrap">📷 스캔</button>'
         +(f.ins.length>1?'<button type="button" onclick="prodInsDel('+i+')" title="이 이력번호 줄 지우기" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:7px;padding:9px 10px;cursor:pointer">✕</button>':'')+'</div>'
@@ -2292,7 +2425,7 @@ function prodFormHtml(edit){
   h+='<div id="prodInSum" style="font-size:12px;color:#555;text-align:right;'+(f.ins.length>1?'':'display:none')+'">투입 합계 '+prodSum(f.ins,'box')+'박스 · '+prodSum(f.ins,'kg')+'kg</div>';
   // ── 생산
   h+=sec('② 생산 (만든 것)');
-  h+='<div style="margin-bottom:6px">'+prodField('생산 상품명 (투입과 같으면 비워 둠)',prodInp('outName',f.outName,'data-sug="name" autocomplete="off" placeholder="예: 우정육(다짐육)"'))+'</div>';
+  h+='<div style="margin-bottom:6px">'+prodField('생산 상품명 (투입과 같으면 비워 둠)',prodInp('outName',f.outName,'data-sug="name" autocomplete="off" placeholder="예: 우정육(다짐육)"'))+prodCodeTagBox('outName',f.outName,f.outCode)+'</div>';
   h+='<div style="display:flex;gap:6px;align-items:flex-end;margin-bottom:8px">'+prodField('생산 박스',prodInp('outBox',f.outBox,'inputmode="decimal"'))+prodField('생산 kg',prodInp('outKg',f.outKg,'inputmode="decimal" placeholder="51.3"'),2)
     +'<button type="button" onclick="prodCalcOpen(\'out\',0)" style="'+PROD_BTN+';padding:9px 12px;font-size:18px">🧮</button></div>'
     +'<div style="font-size:11px;color:#777;margin:-4px 0 8px">※ 생산 중량도 <b>[🧮 계산기]</b>로 더해서 넘길 수 있습니다.</div>';
@@ -2394,16 +2527,20 @@ function prodEditOpen(key){
   const f0=g.rows[0], outRow=g.rows.find(r=>prodNum(r.outKg)||prodNum(r.outBox))||f0;
   const s=v=>(v===''||v==null)?'':String(v);
   PROD.eform={_title:g.inName+(g.lots.length?' ('+g.lots.join(', ')+')':''), _setId:g.setId, _rowNos:g.rows.map(r=>r.rowNo), _origName:f0.inName,
-    machine:f0.machine||'육절기', shift:f0.shift||'오전', inName:f0.inName, outName:(function(){ const on=g.rows.map(r=>r.outName).find(Boolean)||''; return (on&&on!==f0.inName)?on:''; })(), outBox:s(outRow.outBox), outKg:s(outRow.outKg),
-    memo:g.rows.map(r=>r.memo).filter(Boolean).join(' / '), plan:g.rows.map(r=>r.plan).find(Boolean)||'', ins:g.rows.map(r=>{ const o=!!r.inName && r.inName!==f0.inName; return o?{lot:s(r.lot), box:s(r.inBox), kg:s(r.inKg), name:r.inName, other:true}:{lot:s(r.lot), box:s(r.inBox), kg:s(r.inKg)}; })};
+    machine:f0.machine||'육절기', shift:f0.shift||'오전', inName:f0.inName, inCode:f0.inCode||prodCodeOf(f0.inName), _icn:f0.inName, outName:(function(){ const on=g.rows.map(r=>r.outName).find(Boolean)||''; return (on&&on!==f0.inName)?on:''; })(), outBox:s(outRow.outBox), outKg:s(outRow.outKg),
+    memo:g.rows.map(r=>r.memo).filter(Boolean).join(' / '), plan:g.rows.map(r=>r.plan).find(Boolean)||'', ins:g.rows.map(r=>{ const o=!!r.inName && r.inName!==f0.inName; return o?{lot:s(r.lot), box:s(r.inBox), kg:s(r.inKg), name:r.inName, other:true, code:r.inCode||prodCodeOf(r.inName), _cn:r.inName}:{lot:s(r.lot), box:s(r.inBox), kg:s(r.inKg)}; })};
+  { const e=PROD.eform; if(e.outName){ e.outCode=(g.rows.map(r=>r.outCode).find(Boolean))||prodCodeOf(e.outName); e._ocn=e.outName; } }
   PROD.tab='edit'; prodRender(); const b=document.getElementById('prodBox'); if(b) b.scrollTop=0;
 }
 function prodEditCancel(){ PROD.eform=null; prodRender(); }
 function prodInsOut(f,inName){   // 저장할 투입 줄. 다른 품목 줄은 name에 그 품목명(같은 품목 줄은 빈 값 → 서버가 투입 상품명으로 채움)
-  const ins=f.ins.map(x=>{ const nm=x.other?String(x.name||'').trim():''; return {lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim(), name:(nm&&nm!==inName)?nm:'', _o:!!x.other}; }).filter(x=>x.lot||x.box||x.kg);
+  prodFillCodes(f);
+  const ins=f.ins.map(x=>{ const nm=x.other?String(x.name||'').trim():''; const o=!!(nm&&nm!==inName); return {lot:String(x.lot||'').trim(), box:String(x.box||'').trim(), kg:String(x.kg||'').trim(), name:o?nm:'', code:o?String(x.code||''):'', _o:!!x.other}; }).filter(x=>x.lot||x.box||x.kg);
   if(ins.some(x=>x._o && !x.name) && !confirm('[다른 품목]으로 추가한 줄에 품목명이 없습니다(또는 위와 같은 이름).\n그 줄은 "'+inName+'"(으)로 저장됩니다. 계속할까요?')) return null;
   if(ins.length>=2){ const miss=ins.map((x,i)=>x.lot?0:i+1).filter(Boolean);   // v7.25: 중량이 두 줄 이상이면 줄마다 이력번호 필수
     if(miss.length){ alert('투입 줄이 '+ins.length+'개인데 이력번호가 없는 줄이 있습니다 ('+miss.join(', ')+'번째 줄).\n\n중량을 나눠 적었으면 줄마다 이력번호를 넣어야 저장됩니다.\n· 이력번호가 같으면 같은 번호를 한 번 더 넣거나, 계산기로 합쳐서 한 줄로 적으세요.'); return null; } }
+  if((PROD.items||[]).length){ const outName=String(f.outName||'').trim(); const miss=[]; if(!f.inCode) miss.push(inName); ins.forEach(x=>{ if(x.name && !x.code) miss.push(x.name); }); if(outName && outName!==inName && !f.outCode) miss.push(outName+' (생산)');
+    if(miss.length && !confirm('ERP 상품코드가 없는 품목이 있습니다:\n· '+[...new Set(miss)].join('\n· ')+'\n\n상품명을 목록에서 고르면 코드가 들어갑니다.\n코드 없이 그대로 저장할까요? (생산봇이 이 건은 자동 처리하지 못합니다)')) return null; }
   ins.forEach(x=>{ delete x._o; }); return ins;
 }
 async function prodEditSave(btn){
@@ -2414,7 +2551,7 @@ async function prodEditSave(btn){
   if(!inSum && !outKg){ alert('투입 kg 또는 생산 kg을 입력하세요'); return; }
   if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
   if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
-  const data={setId:f._setId, rowNos:f._rowNos, origName:f._origName, machine:f.machine, shift:f.shift, inName, ins, outName:String(f.outName||'').trim(), outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
+  const data={setId:f._setId, rowNos:f._rowNos, origName:f._origName, machine:f.machine, shift:f.shift, inName, inCode:f.inCode||'', ins, outName:String(f.outName||'').trim(), outCode:(String(f.outName||'').trim()&&String(f.outName||'').trim()!==inName)?(f.outCode||''):'', outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
   btn.disabled=true; btn.textContent='저장 중…';
   try{ const r=await gsCall('prodUpdate',{data:JSON.stringify(data)},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
     toast('✏ 고쳤습니다: '+inName); PROD.eform=null; await prodLoad();
@@ -2429,7 +2566,7 @@ async function prodSave(btn){
   if(ins.some(x=>x.kg && isNaN(parseFloat(x.kg))) || (f.outKg && isNaN(parseFloat(f.outKg)))){ alert('중량은 숫자로 입력하세요 (예: 53.33)'); return; }
   if(inSum && outKg && outKg>inSum*1.02 && !confirm('생산 중량('+outKg+')이 투입 중량('+inSum+')보다 많습니다. 그대로 저장할까요?')) return;
   if(PROD.date!==todayStr() && !confirm('날짜가 오늘('+todayStr()+')이 아니라 '+PROD.date+' 입니다.\n\n'+PROD.date+' 생산으로 저장할까요?\n(오늘 작업이면 [취소]를 누르고 위의 [오늘로 바꾸기]를 누르세요)')) return;
-  const data={date:PROD.date, machine:prodMachine(), shift:prodLS('shift_'+PROD.date)||prodShiftNow(), inName, ins, outName:String(f.outName||'').trim(), outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
+  const data={date:PROD.date, machine:prodMachine(), shift:prodLS('shift_'+PROD.date)||prodShiftNow(), inName, inCode:f.inCode||'', ins, outName:String(f.outName||'').trim(), outCode:(String(f.outName||'').trim()&&String(f.outName||'').trim()!==inName)?(f.outCode||''):'', outBox:f.outBox, outKg:f.outKg, memo:f.memo, plan:f.plan, by:MYNAME};
   btn.disabled=true; btn.textContent='저장 중…';
   try{
     const r=await gsCall('prodAddSet',{data:JSON.stringify(data)},{timeout:40000});
@@ -2458,6 +2595,12 @@ function prodSugList(kind,mc){
   const m=new Map(); const add=(n,w)=>{ n=String(n||'').trim(); if(n) m.set(n,(m.get(n)||0)+w); };
   if(kind==='plan'){ PROD.hist.forEach(h=>add(h.name,(h.machine===mc?1000:0)+(h.cnt||1))); PROD.names.forEach(x=>add(x.name,1)); prodNames().forEach(n=>add(n,1)); }
   else{ PROD.names.forEach(x=>add(x.name,10+(x.cnt||0))); prodNames().forEach(n=>add(n,5)); }
+  if(kind!=='plan' && (PROD.items||[]).length){   // v7.27: ERP 재고 목록이 있으면 그 상품(코드 포함)을 먼저, 목록에 없는 예전 이름은 뒤에 '코드 없음'으로
+    const erp=new Set(PROD.items.map(x=>x.name));
+    const a=PROD.items.map(x=>({name:x.name, code:x.code, origin:x.origin, grade:x.grade, w:100000+(m.get(x.name)||0)*100}));   // 그동안 많이 쓴 이름이 위로
+    const b=[...m.entries()].filter(([n])=>!erp.has(n)).map(([name,w])=>({name, w, code:'', old:true}));
+    return a.concat(b);
+  }
   return [...m.entries()].map(([name,w])=>({name,w}));
 }
 let PSUG={el:null, box:null};
@@ -2472,19 +2615,21 @@ function prodSugHide(){ if(PSUG.box) PSUG.box.style.display='none'; PSUG.el=null
 function prodSugShow(el){
   if(el._sugSkip){ el._sugSkip=false; return; }
   const q=String(el.value||'').trim();
-  let list=prodSugList(el.dataset.sug, el.dataset.mc).map(x=>Object.assign({pos:prodSugMatch(x.name,q)},x)).filter(x=>x.pos>=0 && x.name!==q);
-  list.sort((a,b)=>(a.pos===0?0:1)-(b.pos===0?0:1) || b.w-a.w || a.name.localeCompare(b.name,'ko'));
-  list=list.slice(0,q?12:8);
+  const qd=/^\d{2,}$/.test(q);   // 숫자만 치면 상품코드로도 찾음
+  let list=prodSugList(el.dataset.sug, el.dataset.mc).map(x=>{ let pos=prodSugMatch(x.name,q); if(pos<0 && qd && x.code && String(x.code).indexOf(q)>=0) pos=1; return Object.assign({pos},x); }).filter(x=>x.pos>=0 && (x.name!==q || x.code));
+  list.sort((a,b)=>(a.pos===0?0:1)-(b.pos===0?0:1) || b.w-a.w || a.name.localeCompare(b.name,'ko') || String(a.origin||'').localeCompare(String(b.origin||''),'ko') || String(a.code||'').localeCompare(String(b.code||'')));
+  list=list.slice(0,q?20:8);
   if(!list.length){ prodSugHide(); return; }
   if(!PSUG.box){ const b=document.createElement('div'); b.id='prodSug'; b.style.cssText='position:fixed;z-index:415;background:#fff;border:1px solid #1a4f9c;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.25);overflow:auto;font-size:15px'; document.body.appendChild(b); PSUG.box=b; }
   const r=el.getBoundingClientRect(); const b=PSUG.box; PSUG.el=el;
-  b.innerHTML=list.map(x=>'<div data-v="'+esc(x.name)+'" style="padding:10px 12px;border-bottom:1px solid #eef1f5;cursor:pointer">'+esc(x.name)+'</div>').join('');
-  const below=window.innerHeight-r.bottom-8, above=r.top-8, h=Math.min(list.length*42+2, 300);
+  b.innerHTML=list.map(x=>'<div data-v="'+esc(x.name)+'" data-c="'+esc(x.code||'')+'" style="display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #eef1f5;cursor:pointer"><span style="flex:1;min-width:0'+(x.old?';color:#888':'')+'">'+esc(x.name)+'</span>'
+    +(x.code?'<span style="font-size:11.5px;white-space:nowrap;text-align:right">'+((x.origin||x.grade)?'<span style="color:#555">'+esc([x.origin,x.grade].filter(Boolean).join(' · '))+'</span><br>':'')+'<b style="color:#1a4f9c;font-family:monospace">'+esc(x.code)+'</b></span>':(x.old?'<span style="font-size:11px;color:#b23b32;white-space:nowrap">코드 없음</span>':''))+'</div>').join('');
+  const below=window.innerHeight-r.bottom-8, above=r.top-8, h=Math.min(list.length*48+2, 320);
   b.style.left=r.left+'px'; b.style.width=Math.max(r.width,200)+'px'; b.style.display='block';
   if(below>=Math.min(h,150) || below>=above){ b.style.top=(r.bottom+2)+'px'; b.style.bottom='auto'; b.style.maxHeight=Math.max(90,Math.min(h,below))+'px'; }
   else{ b.style.top='auto'; b.style.bottom=(window.innerHeight-r.top+2)+'px'; b.style.maxHeight=Math.max(90,Math.min(h,above))+'px'; }
   b.onpointerdown=ev=>{ const it=ev.target.closest('[data-v]'); if(!it) return; ev.preventDefault();
-    const t=PSUG.el; if(!t) return; t.value=it.dataset.v; t._sugSkip=true;
+    const t=PSUG.el; if(!t) return; t.value=it.dataset.v; t.dataset.pick=it.dataset.v; t.dataset.code=it.dataset.c||''; t._sugSkip=true;
     t.dispatchEvent(new Event('input',{bubbles:true})); t._sugSkip=false; prodSugHide(); t.dispatchEvent(new Event('change',{bubbles:true})); };
 }
 
@@ -3017,7 +3162,7 @@ async function prodReportShow(send, btn){
 (function(){ setInterval(async()=>{
   try{
     const bg=document.getElementById('prodBg'); if(!bg || !bg.classList.contains('on') || PROD.busy || document.visibilityState!=='visible') return;
-    const r=await gsCall('prodList',{date:PROD.date},{timeout:30000}); if(!r||!r.ok) return;
+    const r=await gsCall('prodList',{date:PROD.date, iv:PROD.itemsVer||''},{timeout:30000}); if(!r||!r.ok) return; if(r.items){ PROD.items=prodItemsIn(r.items); PROD.itemsVer=r.itemsVer||''; }
     const sig=x=>JSON.stringify([x.rows,x.plan,x.prep||[]]);
     if(sig(r)===sig({rows:PROD.rows,plan:PROD.plan,prep:PROD.prep})) return;
     const ae=document.activeElement; const typing=ae && bg.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type!=='date';
@@ -3083,6 +3228,11 @@ function bubbleHtml(id,m){
     body+='<div style="margin-top:4px"><button onclick="event.stopPropagation();analyzeLog(\''+esc(id)+'\')" '
         +'style="border:none;background:'+(m.logDone?'#e7f2ea':'#1a4f9c')+';color:'+(m.logDone?'#1f6b3a':'#fff')+';border-radius:8px;padding:8px 12px;font-size:13px;font-weight:800;cursor:pointer;width:100%">'
         +(m.logDone?'📊 일지 분석됨 ('+esc(String(m.logDone))+'행 기록) · 다시 분석':'📊 일지 분석 → 시트에 기록')+'</button></div>';
+  }
+  if(m.photo && m.photo.id && roomOf(id).id==='io' && !m.deleted){   // v7.26: 발주 사진 → 입고 예정 품목
+    body+='<div style="margin-top:4px"><button onclick="event.stopPropagation();analyzeInbound(\''+esc(id)+'\')" '
+        +'style="border:'+(m.inb?'1px solid #9fd0ad':'1px solid #1f6b3a')+';background:'+(m.inb?'#e7f2ea':'#fff')+';color:#1f6b3a;border-radius:8px;padding:7px 12px;font-size:13px;font-weight:800;cursor:pointer;width:100%">'
+        +(m.inb?'📋 입고 예정 '+esc(String(m.inb))+'품목 등록됨 · 다시 읽기':'📋 입고 예정으로 등록 (발주 사진)')+'</button></div>';
   }
   if(m.file && m.file.id){
     body+='<a href="https://drive.google.com/file/d/'+esc(m.file.id)+'/view" target="_blank" onclick="event.stopPropagation()" '
@@ -3357,6 +3507,7 @@ function openMsgMenu(id){
   h+='<button onclick="closeMsgMenu();toggleReact(\''+esc(id)+'\')">'+((m.reacts&&ME&&m.reacts[ME.uid])?'✔ 내 체크 떼기':'✅ 체크 붙이기 (확인했음)')+'</button>';
   if(m.text) h+='<button id="mmCopy" onclick="copyMsg(\''+esc(id)+'\')">📋 전체 복사</button>'
     +'<button onclick="selectCopy(\''+esc(id)+'\')">✂ 선택 복사 (원하는 부분만)</button>';
+  if(roomOf(id).id==='io' && ((m.photo&&m.photo.id)||m.text)) h+='<button onclick="closeMsgMenu();analyzeInbound(\''+esc(id)+'\')" style="color:#1f6b3a">📋 입고 예정으로 등록 (발주)</button>';
   if(m.photo && m.photo.id) h+='<button onclick="closeMsgMenu();analyzeLog(\''+esc(id)+'\')" style="color:#1a4f9c">📊 일지로 분석 → 생산일지 시트</button>';
   { const oids=(m.orders&&m.orders.length)?m.orders:Object.keys(ORDERS).filter(k=>ORDERS[k]&&(ORDERS[k].chatMsg===id||(ORDERS[k].items||[]).some(it=>it&&it.src===id)));
     const o0=oids.map(k=>ORDERS[k]).find(Boolean);
@@ -3580,6 +3731,7 @@ async function sendMsg(){
       fileLabel((tm.photo&&tm.photo.id)||(tm.file&&tm.file.id), text.replace(/\n+/g,' '));
       inputEl.value=''; inputEl.style.height='auto'; clearReply(); btn.disabled=false;
       if(CUR_ROOM.id==='prod' && tm.photo && /일지|마감|육절기|골절기|절기/.test(text) && !tm.logDone) setTimeout(()=>analyzeLog(tid), 600);
+      if(tm.photo && !tm.inb) inbAuto(tid, text);
       return;
     }catch(e){ /* 실패하면 일반 메시지로 */ }
   }
@@ -3593,6 +3745,7 @@ async function sendMsg(){
         fileLabel((last.photo&&last.photo.id)||(last.file&&last.file.id), text);
         inputEl.value=''; inputEl.style.height='auto'; btn.disabled=false;
         if(CUR_ROOM.id==='prod' && last.photo && /일지|마감|육절기|골절기|절기/.test(text) && !last.logDone) setTimeout(()=>analyzeLog(lid), 600);
+        if(last.photo && !last.inb) inbAuto(lid, text);
         return;
       }catch(e){ /* 실패하면 일반 메시지로 */ }
     }
@@ -3609,6 +3762,7 @@ async function sendMsg(){
   const rTo=REPLY_TO; clearReply();
   btn.disabled=false;
   sendPushOut(text);                                                    // 📲 다른 기기들에 시스템 푸시
+  if(/\n/.test(text)) inbAuto(ref.key, text);                           // v7.26: 입출고 방에 '발주' 글(여러 줄) → 입고 예정으로 읽기
   if(selfParse) processMessage(ref.key, Object.assign({},msg,{replyTo:rTo||null}), tok);   // 자동처리 화면 없을 때만 내가 파싱
 }
 
@@ -3655,6 +3809,7 @@ async function sendFiles(files){
       sendPushOut(isImg?'📷 사진':'📎 '+(file.name||'파일'));
       // 📊 생산방: 설명에 일지/마감 → 자동 분석
       if(isImg && CUR_ROOM.id==='prod' && /일지|마감/.test(cap||'')){ setTimeout(()=>analyzeLog(ref.key), 800); }
+      if(isImg) inbAuto(ref.key, cap);   // v7.26: 입출고 방 + 설명에 '발주' → 입고 예정으로 읽기
     }
     upShow('✅ 업로드 완료', 100); setTimeout(upHide, 1200);
   }catch(e){
@@ -4270,8 +4425,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.25';
-const APP_BUILD=725;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.28';
+const APP_BUILD=728;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
