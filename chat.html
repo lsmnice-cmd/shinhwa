@@ -11,16 +11,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.31 — 2026-12-15
-  (버전 설명은 최근 4개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  신화미트 주문방 (chat.html) v7.32 — 2026-12-17
+  (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.32: 🚛 입고 예정 — 목록에는 오늘 등록한 발주만 보임. 날짜가 지나면 어제 것은 숨김([지난 발주 n품목 보기]로 볼 수 있음), 등록 7일 뒤 자동 삭제.
   · v7.31: 🏭 생산 수정 탭 — 작업일 바꾸기. 다른 날짜로 잘못 저장한 건을 열어 날짜를 고치면 그 날짜 생산으로 옮겨짐(저장 시각은 유지). (Code.gs v8.5)
-  · v7.30: 🚛 입고 예정 — 발주 표 사진에서 색이 칠해지고 O 표시가 있는 행은 이미 입고된 것으로 보고 등록하지 않음.
-           색이 없거나 O가 없는 행(미입고)만 등록. 확인 창에서 줄마다 [미입고]/[입고됨]을 눌러 바꿀 수 있음. (Code.gs v8.4)
-  · v7.29: 🚛 입고 예정 — 글로 올린 발주도 인식("발주"가 들어 있는 글만, AI 없이 바로 등록 · 보낼 때·고칠 때 자동 · 글 아래 버튼).
-           창고 표시를 없애고 목록을 거래처별 칸 배열(한 줄에 여러 품목, 품목·수량 크게)로 바꿈. (Code.gs v8.3)
-  · v7.28: 🏭 생산 입력 — ERP 상품코드. 투입·생산 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json)에서 고르면
-           생산일지 시트 P·Q열에 SM 상품코드(smCode, 앞 0 포함)가 함께 저장됨(생산봇용). 단어·초성·코드로 검색,
-           같은 이름에 코드가 여러 개면 원산지·등급·코드를 보고 고름. 코드 없는 이름은 빨간 경고 + 저장 전 확인. (Code.gs v8.2 필요)
 -->
 <style>
   :root{
@@ -2162,24 +2156,30 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
-/* ========== [v7.30] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
+/* ========== [v7.32] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
    · 사진: 아래 [📋 입고 예정으로 등록] 또는 설명에 "발주"가 있으면 AI가 읽음 → 확인 창에서 고친 뒤 등록
    · 발주 표 사진: 색이 칠해지고 O 표시가 있는 행 = 이미 입고 → 등록하지 않음. 색이 없거나 O가 없는 행 = 미입고 → 등록 (확인 창에서 바꿀 수 있음, v7.30)
+   · 목록에는 오늘 등록한 발주만 보임. 날짜가 지나면 어제 것은 숨김([지난 발주 보기]로 볼 수 있음), 7일 지나면 자동 삭제 (v7.32)
    · 글: "발주"가 들어 있는 글만, AI 없이 바로 읽어 등록(보낼 때·고칠 때 자동, 글 아래 버튼으로도 가능). 창고는 쓰지 않음(v7.29)
    · 저장: meta/inbound/{id} = {sup(거래처), name, qty, wh(창고), msg(원문 메시지), grp(한 번에 등록한 묶음), ts, by, done, doneAt, doneBy}
    · 목록에서 품목을 누르면 체크(입고됨) → 목록에서 빠짐. [체크한 것 보기]에서 다시 누르면 되돌림. 체크 후 7일 지나면 자동 삭제 */
-let INB={}, INB_SHOWDONE=false, INB_REV=null;
+let INB={}, INB_SHOWDONE=false, INB_OLD=false, INB_REV=null;
+function inbDay(ts){ const d=new Date(ts||0), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+setInterval(()=>{ try{ inbRender(); }catch(e){} }, 10*60*1000);   // 자정이 지나면 어제 것이 저절로 빠지도록
 let INB_OPEN=(function(){ try{ return localStorage.getItem('inb_open')!=='0'; }catch(e){ return true; } })();
 (function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t);
   db.ref('meta/inbound').on('value', s=>{ INB=s.val()||{}; try{ inbClean(); inbRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>120) clearInterval(t); }, 500); })();
 function inbList(){ return Object.keys(INB||{}).map(id=>Object.assign({id}, INB[id])).filter(x=>x && x.name).sort((a,b)=>(a.ts||0)-(b.ts||0)); }
-function inbClean(){ const lim=Date.now()-7*86400000, upd={}; Object.keys(INB||{}).forEach(id=>{ const x=INB[id]; if(x && x.done && (x.doneAt||0)<lim) upd['meta/inbound/'+id]=null; }); if(Object.keys(upd).length) db.ref().update(upd).catch(()=>{}); }
+function inbClean(){ const lim=Date.now()-7*86400000, upd={}; Object.keys(INB||{}).forEach(id=>{ const x=INB[id]; if(x && ((x.done && (x.doneAt||0)<lim) || (x.ts||0)<lim)) upd['meta/inbound/'+id]=null; }); if(Object.keys(upd).length) db.ref().update(upd).catch(()=>{}); }
 function inbRender(){ const el=document.getElementById('inbPanel'); if(!el) return; const sc=el.querySelector('#inbScroll'), keep=sc?sc.scrollTop:0; el.innerHTML=inbBarHtml(); const s2=el.querySelector('#inbScroll'); if(s2) s2.scrollTop=keep; }
 function inbOpenToggle(){ INB_OPEN=!INB_OPEN; try{ localStorage.setItem('inb_open', INB_OPEN?'1':'0'); }catch(e){} inbRender(); }
 function inbMD(ts){ const d=new Date(ts||0); return (d.getMonth()+1)+'/'+d.getDate(); }
 function inbBarHtml(){
-  const all=inbList(), left=all.filter(x=>!x.done), done=all.filter(x=>x.done);
-  if(!all.length) return '<div style="margin-top:6px;font-size:12px;color:#777">🚛 입고 예정 품목이 없습니다 — 발주 사진을 올리고 사진 아래 <b>[📋 입고 예정으로 등록]</b>을 누르면 여기에 체크 목록이 생깁니다. (설명에 "발주"라고 적으면 자동)</div>';
+  const every=inbList(), today=inbDay(Date.now()), past=every.filter(x=>inbDay(x.ts)!==today);
+  const all=INB_OLD?every:every.filter(x=>inbDay(x.ts)===today), left=all.filter(x=>!x.done), done=all.filter(x=>x.done);
+  const oldLink=past.length?'<span onclick="event.stopPropagation();INB_OLD=!INB_OLD;inbRender()" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">'+(INB_OLD?'지난 발주 숨기기':'지난 발주 '+past.length+'품목 보기'+(past.some(x=>!x.done)?' (미입고 '+past.filter(x=>!x.done).length+')':''))+'</span>':'';
+  if(!every.length) return '<div style="margin-top:6px;font-size:12px;color:#777">🚛 입고 예정 품목이 없습니다 — 발주 사진을 올리고 사진 아래 <b>[📋 입고 예정으로 등록]</b>을 누르면 여기에 체크 목록이 생깁니다. (설명에 "발주"라고 적으면 자동)</div>';
+  if(!all.length) return '<div style="margin-top:6px;font-size:12px;color:#777;display:flex;gap:10px;justify-content:space-between"><span>🚛 오늘 등록한 입고 예정 품목이 없습니다.</span>'+oldLink+'</div>';
   const cnt={}; left.forEach(x=>{ const s=x.sup||'거래처 미정'; cnt[s]=(cnt[s]||0)+1; });
   let h='<div onclick="inbOpenToggle()" style="margin-top:6px;display:flex;align-items:center;gap:6px;padding:8px 10px;border:1px solid #1f6b3a;border-radius:7px;background:#f3faf5;cursor:pointer;font-size:14px;font-weight:800;color:#1f6b3a">'
     +'<span style="flex:1;min-width:0">🚛 입고 예정 '+left.length+'품목'+(left.length?' <span style="font-weight:400;font-size:12px;color:#444">('+Object.keys(cnt).map(s=>esc(s)+' '+cnt[s]).join(' · ')+')</span>':' <span style="font-weight:400;font-size:12px;color:#444">— 모두 입고됨 ✅</span>')+'</span><span>'+(INB_OPEN?'▲ 접기':'▼ 펼치기')+'</span></div>';
@@ -2199,7 +2199,7 @@ function inbBarHtml(){
     h+='</div>';
   });
   h+='</div><div style="display:flex;gap:10px;justify-content:space-between;align-items:center;font-size:11.5px;color:#777;margin-top:3px"><span>※ 들어온 품목을 누르면 체크되어 목록에서 빠집니다.</span>'
-    +(done.length?'<span onclick="INB_SHOWDONE=!INB_SHOWDONE;inbRender()" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">'+(INB_SHOWDONE?'체크한 것 숨기기':'✔ 체크한 것 '+done.length+'건 보기 (되돌리기)')+'</span>':'')+'</div>';
+    +(done.length?'<span onclick="INB_SHOWDONE=!INB_SHOWDONE;inbRender()" style="cursor:pointer;color:#1a4f9c;font-weight:800;white-space:nowrap">'+(INB_SHOWDONE?'체크한 것 숨기기':'✔ 체크한 것 '+done.length+'건 보기 (되돌리기)')+'</span>':'')+(oldLink?' '+oldLink:'')+'</div>';
   return h;
 }
 async function inbToggle(id){ const x=INB[id]; if(!x) return;
@@ -4465,8 +4465,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.31';
-const APP_BUILD=731;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.32';
+const APP_BUILD=732;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
