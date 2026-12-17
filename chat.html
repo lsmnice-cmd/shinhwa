@@ -11,10 +11,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.32 — 2026-12-17
+  신화미트 주문방 (chat.html) v7.33 — 2026-12-17
   (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
+  · v7.33: 🏭 여러 명이 함께 생산 입력을 할 때 화면이 움직이거나 새로고침되던 문제 — 쓰던 내용이 있으면 다른 사람이 저장해도 화면을 다시 그리지 않고
+           ↻ 버튼에 '새 내용'만 표시. 새 버전이 올라와도 쓰던 내용이 있는 동안은 자동 새로고침을 미룸(저장하거나 비우면 그때 새로고침).
   · v7.32: 🚛 입고 예정 — 목록에는 오늘 등록한 발주만 보임. 날짜가 지나면 어제 것은 숨김([지난 발주 n품목 보기]로 볼 수 있음), 등록 7일 뒤 자동 삭제.
-  · v7.31: 🏭 생산 수정 탭 — 작업일 바꾸기. 다른 날짜로 잘못 저장한 건을 열어 날짜를 고치면 그 날짜 생산으로 옮겨짐(저장 시각은 유지). (Code.gs v8.5)
 -->
 <style>
   :root{
@@ -1140,7 +1141,8 @@ function scheduleReload(){
   if(_reloadT) return;
   const tryIt=()=>{
     const ta=document.getElementById('chatInput');
-    const busy=(ta && ta.value.trim()) || document.querySelector('#msgMenuBg.on') || document.querySelector('#sendBtn[disabled]');
+    const busy=(ta && ta.value.trim()) || document.querySelector('#msgMenuBg.on') || document.querySelector('#sendBtn[disabled]')
+      || (function(){ try{ return prodBusyAny() || !!INB_REV; }catch(e){ return false; } })();   // v7.33: 생산 화면에 쓰던 내용·입고 예정 확인 창이 있으면 새로고침을 미룸
     if(IS_RUNNER || !busy){ location.reload(); return; }
     _reloadT=setTimeout(tryIt, 20000);   // 입력 중이면 20초 뒤 다시
   };
@@ -2301,8 +2303,9 @@ async function inbReviewSave(btn){
 }
 function inbAuto(msgId, text){ try{ const rid=(function(){ try{ return roomOf(msgId).id; }catch(e){ return CUR_ROOM.id; } })(); if((rid==='io' || CUR_ROOM.id==='io') && /발주/.test(String(text||''))) setTimeout(()=>analyzeInbound(msgId, true), 700); }catch(e){} }
 
-/* ========== [v7.31] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
+/* ========== [v7.33] 🏭 생산 — 입력 · 계획 · 일지 (주문방 안에서 바로) ==========
    저장은 Apps Script가 마스터 스프레드시트 '생산일지'·'생산계획' 시트에. 일지·계획 대비 실적은 그 시트를 읽어서 만듦.
+   v7.33: 여러 명이 함께 입력할 때 화면이 움직이던 문제 — 쓰던 내용이 있으면 자동 화면 갱신을 미루고(↻ 버튼에 '새 내용' 표시), 새 버전 자동 새로고침도 입력이 끝난 뒤로 미룸
    v7.31: 수정 탭 — 작업일 바꾸기(다른 날짜로 잘못 저장한 건을 옮김. 저장 시각은 그대로)
    v7.28: ERP 상품코드 — 상품을 ERP 상품 목록(드라이브 sinhwameat_상품.json, smCode)에서 고르면 생산일지에 투입·생산 상품코드(앞 0 포함)가 함께 저장됨(생산봇용). 같은 이름은 원산지·등급·코드로 구분
    v7.25: 투입 줄(중량)이 2개 이상이면 줄마다 이력번호가 있어야 저장됨
@@ -2325,6 +2328,11 @@ function inbAuto(msgId, text){ try{ const rid=(function(){ try{ return roomOf(ms
    v7.07: 상품명·계획 품목 칸 — 단어나 초성(ㄷㅁㅈ → 돈목전지)을 치면 그동안 쓴 이름이 아래에 뜸
    v7.06: 계산기 [.] 대신 [00.00] 키 — 누르면 소수점 자동(00.00 ↔ 0.00 전환)
    v7.05: 계획 = 품목/수량/단위/스펙 칸 분리 + 누적 자동완성 · 🧮 계산기(박스 수·중량 넘기기) · 📷 이력번호 바코드 스캔 · 이력번호 여러 개 · 일지 JPG 공유 */
+/* [v7.33] 쓰던 내용이 있는지 — 있으면 다른 사람이 저장해도 화면을 다시 그리지 않고, 새 버전 자동 새로고침도 미룸 */
+function prodFormHas(f){ return !!f && !!(String(f.inName||'').trim() || String(f.outName||'').trim() || f.outKg || f.outBox || String(f.memo||'').trim() || (f.ins||[]).some(x=>x.lot||x.box||x.kg||x.name)); }
+function prodOverlayOpen(){ return ['prodCalc','prodScanBg'].some(id=>{ const e=document.getElementById(id); return e && e.style.display!=='none'; }); }
+function prodBusyAny(){ try{ return prodOverlayOpen() || prodFormHas(PROD.form) || !!PROD.eform || !!PROD.planDirty || !!PROD.prepTouched; }catch(e){ return false; } }      // 새로고침 미룸 판단(어느 탭이든)
+function prodBusyTab(){ try{ if(prodOverlayOpen()) return true; return PROD.tab==='in'?prodFormHas(PROD.form):PROD.tab==='edit'?!!PROD.eform:PROD.tab==='plan'?!!PROD.planDirty:PROD.tab==='prep'?!!PROD.prepTouched:false; }catch(e){ return false; } }   // 지금 보는 탭에서 쓰는 중인지
 function prodBlankForm(){ return {inName:'', outName:'', outBox:'', outKg:'', memo:'', plan:'', ins:[{lot:'',box:'',kg:''}]}; }
 let PROD={date:'', tab:'in', rows:[], plan:[], prep:[], prepEd:{}, hist:[], names:[], planMap:{}, prev:null, items:[], itemsVer:'', busy:false, report:'', form:prodBlankForm(), eform:null, planEd:null, planDirty:false};
 function prodF(){ return (PROD.tab==='edit' && PROD.eform) ? PROD.eform : PROD.form; }   // 지금 화면이 다루는 입력틀 (새 입력 / 수정)
@@ -2390,7 +2398,7 @@ function prodRender(){
   prodSugHook(box);
   let h='<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:17px">🏭 생산</b>'
     +'<input type="date" value="'+esc(PROD.date)+'" onchange="PROD.date=this.value||todayStr();PROD.report=\'\';PROD.planEd=null;PROD.planDirty=false;PROD.eform=null;prodLoad()" style="font-size:14px;padding:4px 6px;border:1px solid var(--line);border-radius:6px">'
-    +(PROD.busy?'<span style="font-size:12px;color:#888">불러오는 중…</span>':'<button onclick="prodLoad()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer">↻</button>')
+    +(PROD.busy?'<span style="font-size:12px;color:#888">불러오는 중…</span>':'<button id="prodRefBtn" onclick="prodLoad()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer">↻</button>')
     +'<span style="flex:1"></span>'+(box.parentNode&&box.parentNode.classList.contains('embed')?'':'<button onclick="closeProd()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button>')+'</div>'
     +'<div style="display:flex;border-bottom:1px solid var(--line);margin-bottom:10px">'+prodTabBtn('plan','📋 계획')+prodTabBtn('prep','📦 원료')+prodTabBtn('in','📝 입력')+prodTabBtn('edit','✏ 수정')+prodTabBtn('log','📄 일지')+'</div>';
   h+=(PROD.tab==='in')?prodFormHtml(false):(PROD.tab==='plan')?prodPlanHtml():(PROD.tab==='edit')?prodEditHtml():(PROD.tab==='prep')?prodPrepHtml():prodLogHtml();
@@ -2925,8 +2933,8 @@ function prodReqNeedKg(req){ return req==='카트' || req==='박스'; }
 let PROD_REQ_SENT={};        // meta/prodReqSent/{날짜} = {sig, at, by, to, n} — 그 날짜 요청을 1층에 보냈는지
 function prodReqSig(items){ return JSON.stringify(items.filter(x=>x.req).map(x=>[x.machine,x.name,String(x.qty),x.unit,x.req])); }
 let PROD_REQ_TO={};          // meta/prodReqTo = {uid:true} — 요청을 받는 사람(1층 담당)
-(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t); db.ref('meta/prodReqTo').on('value', s=>{ PROD_REQ_TO=s.val()||{}; try{ if(PROD.tab==='plan') prodRender(); }catch(e){} }, ()=>{});
-  db.ref('meta/prodReqSent').limitToLast(14).on('value', s=>{ PROD_REQ_SENT=s.val()||{}; try{ if(PROD.tab==='plan' && !document.querySelector('#prodBox input:focus')) prodRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>90) clearInterval(t); }, 1000); })();
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t); db.ref('meta/prodReqTo').on('value', s=>{ PROD_REQ_TO=s.val()||{}; try{ if(PROD.tab==='plan' && !PROD.planDirty && !document.querySelector('#prodBox input:focus')) prodRender(); }catch(e){} }, ()=>{});
+  db.ref('meta/prodReqSent').limitToLast(14).on('value', s=>{ PROD_REQ_SENT=s.val()||{}; try{ if(PROD.tab==='plan' && !PROD.planDirty && !document.querySelector('#prodBox input:focus')) prodRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>90) clearInterval(t); }, 1000); })();
 function prodReqUids(){ return Object.keys(PROD_REQ_TO||{}).filter(u=>PROD_REQ_TO[u]); }
 function prodReqNames(){ const u=prodReqUids(); return u.length?u.map(x=>{ try{ return userName(x); }catch(e){ return x; } }).join(', '):''; }
 function prodReqPick(){
@@ -3031,9 +3039,9 @@ function prodPrepEdOf(k){
   if(!PROD.prepEd[key]){ const ps=prodPrepOf(p.machine,p.name); PROD.prepEd[key]={ins:ps.length?ps.map(prodPrepToIn):[{lot:'',box:'',kg:''}]}; }
   return PROD.prepEd[key];
 }
-function prodPrepSet(k,i,f,v){ const e=prodPrepEdOf(k); if(e && e.ins[i]) e.ins[i][f]=v; }
-function prodPrepAdd(k,other){ const e=prodPrepEdOf(k); if(e){ e.ins.push(other?{lot:'',box:'',kg:'',name:'',other:true}:{lot:'',box:'',kg:''}); prodRender(); } }
-function prodPrepDel(k,i){ const e=prodPrepEdOf(k); if(e){ e.ins.splice(i,1); if(!e.ins.length) e.ins.push({lot:'',box:'',kg:''}); prodRender(); } }
+function prodPrepSet(k,i,f,v){ const e=prodPrepEdOf(k); if(e && e.ins[i]){ e.ins[i][f]=v; PROD.prepTouched=true; } }
+function prodPrepAdd(k,other){ const e=prodPrepEdOf(k); if(e){ PROD.prepTouched=true; e.ins.push(other?{lot:'',box:'',kg:'',name:'',other:true}:{lot:'',box:'',kg:''}); prodRender(); } }
+function prodPrepDel(k,i){ const e=prodPrepEdOf(k); if(e){ PROD.prepTouched=true; e.ins.splice(i,1); if(!e.ins.length) e.ins.push({lot:'',box:'',kg:''}); prodRender(); } }
 function prodPrepHtml(){
   const list=prodPrepList();
   const wd='일월화수목금토'[new Date(PROD.date+'T12:00:00').getDay()];
@@ -3072,7 +3080,7 @@ async function prodPrepSave(k,btn){
   if(prodReqNeedKg(p.req) && lines.length && !lines.some(x=>x.kg) && !confirm('중량 요청 품목인데 중량(kg)이 없습니다. 그대로 저장할까요?')) return;
   const t=btn.textContent; btn.disabled=true; btn.textContent='저장 중…';
   try{ const r=await gsCall('prepSet',{data:JSON.stringify({date:PROD.date, machine:p.machine, name:p.name, lines, by:MYNAME})},{timeout:40000}); if(!r||!r.ok) throw new Error((r&&r.error)||'응답 없음');
-    toast(lines.length?'✅ '+p.name+' 준비 완료 저장':'준비를 취소했습니다'); delete PROD.prepEd[PROD.date+'|'+p.machine+'|'+p.name];
+    toast(lines.length?'✅ '+p.name+' 준비 완료 저장':'준비를 취소했습니다'); delete PROD.prepEd[PROD.date+'|'+p.machine+'|'+p.name]; PROD.prepTouched=false;
     if(lines.length){ try{ sendPushOut('✅ 원료 준비 완료: '+p.name+' '+prodPrepSummary(lines.map(x=>({lot:x.lot,box:x.box,kg:x.kg})))); }catch(e){} }
     await prodLoad();
   }catch(e){ alert('저장 실패: '+(e.message||e)); btn.disabled=false; btn.textContent=t; }
@@ -3200,10 +3208,11 @@ async function prodReportShow(send, btn){
     const sig=x=>JSON.stringify([x.rows,x.plan,x.prep||[]]);
     if(sig(r)===sig({rows:PROD.rows,plan:PROD.plan,prep:PROD.prep})) return;
     const ae=document.activeElement; const typing=ae && bg.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.type!=='date';
-    const overlay=['prodCalc','prodScanBg'].some(id=>{ const e=document.getElementById(id); return e && e.style.display!=='none'; });
-    if(typing || overlay) return;                                   // 다음 차례에 다시 시도
     PROD.rows=r.rows||[]; PROD.plan=r.plan||[]; PROD.hist=r.hist||[]; PROD.names=r.names||[]; PROD.planMap=r.planMap||{}; PROD.prep=r.prep||[]; PROD.prev=r.prev||null;
     if(!PROD.planDirty) PROD.planEd=null;
+    if(typing || prodBusyTab()){   // v7.33: 쓰는 중이면 화면을 다시 그리지 않음(칸이 밀리거나 커서가 빠지지 않게). 자료는 받아 두고 ↻ 버튼에만 표시
+      const rb=document.getElementById('prodRefBtn'); if(rb){ rb.textContent='↻ 새 내용'; rb.style.background='#fff3d6'; rb.style.borderColor='#e0b96a'; rb.style.fontWeight='800'; rb.title='다른 사람이 입력한 내용이 있습니다. 저장하면 자동으로 반영되고, 지금 보려면 누르세요.'; }
+      return; }
     prodRender();
   }catch(e){}
 }, 90000); })();
@@ -4465,8 +4474,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.32';
-const APP_BUILD=732;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.33';
+const APP_BUILD=733;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
