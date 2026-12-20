@@ -11,11 +11,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.33 — 2026-12-17
+  신화미트 주문방 (chat.html) v7.35 — 2026-12-20
   (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
-  · v7.33: 🏭 여러 명이 함께 생산 입력을 할 때 화면이 움직이거나 새로고침되던 문제 — 쓰던 내용이 있으면 다른 사람이 저장해도 화면을 다시 그리지 않고
-           ↻ 버튼에 '새 내용'만 표시. 새 버전이 올라와도 쓰던 내용이 있는 동안은 자동 새로고침을 미룸(저장하거나 비우면 그때 새로고침).
-  · v7.32: 🚛 입고 예정 — 목록에는 오늘 등록한 발주만 보임. 날짜가 지나면 어제 것은 숨김([지난 발주 n품목 보기]로 볼 수 있음), 등록 7일 뒤 자동 삭제.
+  · v7.35: 날짜 미정 · 이월 보관분을 따로 떼지 않고 차량별 목록의 '사무실' 구역 안에 표시 (주문노트 index v4.32의 사무실 칸에도 같이 나옴).
+  · v7.34: 🏢 사무실 보관 — 날짜를 특정하지 않은 주문("다음주 발송예정" 등)은 '날짜 미정', "이월"이 적힌 주문은 '이월분'으로 미처리 패널 맨 위에 계속 보임.
+           날짜 미정: 같은 내용이 날짜와 함께 다시 올라오면 자동으로 빠지고 그 날짜 주문으로 감 / [📅 날짜 지정] / [✔ 전산처리함].
+           이월분: 그 거래처 주문이 들어오면 자동으로 합쳐짐. (Code.gs v8.6 필요)
 -->
 <style>
   :root{
@@ -4044,10 +4045,10 @@ async function processMessage(msgId, m, tok){
   }finally{ clearInterval(hb); pqSettle(msgId); }
 }
 
-async function createOrders(text, forced, msgId, senderName, isEdit, guard){
+async function createOrders(text, forced, msgId, senderName, isEdit, guard, preParsed){
   const baseDate = forced ? forced.date : todayStr();
   const tot={ids:[], lines:[], dup:0, fixed:0, trimmed:0, needClient:0, newClients:[], pending:[], dates:[]};
-  const j=await gsCall('parse',{text, baseDate});
+  const j=preParsed?{orders:preParsed}:await gsCall('parse',{text, baseDate});   // v7.34: preParsed = 사무실 보관분에 날짜를 지정해 주문으로 만드는 경우
   if(guard && !(await guard())){ tot.aborted=true; return tot; }   // 🔒 파싱 동안 잠금을 빼앗겼으면 쓰지 않음
   let parsed=j.orders||[];
   if(!parsed.length) return tot;
@@ -4115,17 +4116,23 @@ async function createOrders(text, forced, msgId, senderName, isEdit, guard){
     let seqHint=0;
     { const sh=parcelSeqName(o, baseDate);
       if(sh){ tot.lines.push('📦 '+String(o.client||'').trim()+' → '+sh.base+'의 택배 '+sh.seq+'번째 건으로 따로 정리 (전산 거래처: '+sh.base+')'); sk=sh.base; seqHint=sh.seq; } }
-    // ⏳ "다음 주문시" → 대기함에 저장 (날짜 없음)
-    if(o.deferred){
-      if(!sk){ tot.lines.push('⏳ 다음 주문 이월 — 거래처를 알 수 없어 보류 (거래처명을 함께 적어주세요)'); continue; }
+    // 🏢 사무실 보관 (v7.34): 날짜 미정(undated) · 이월분(carry) · 다음 주문 때(next) — 날짜 없이 meta/deferred에 두고 미처리 패널에 계속 보임
+    if(o.deferred || o.hold){
+      const kind=o.hold||'next', kname=kind==='undated'?'날짜 미정':kind==='carry'?'이월분':'다음 주문 이월';
+      if(!sk){ tot.lines.push((kind==='undated'?'🗓 ':'⏳ ')+kname+' — 거래처를 알 수 없어 보류 (거래처명을 함께 적어주세요)'); continue; }
       const items=(o.items||[]).map(it=>({product:it.product||'', text:it.text||'', price:it.price||''})).filter(it=>it.text||it.product);
-      if(!items.length){ tot.lines.push('⏳ '+sk+' 다음 주문 이월 — 품목이 없어 보류'); continue; }
+      if(!items.length){ tot.lines.push('⏳ '+sk+' '+kname+' — 품목이 없어 보류'); continue; }
+      Object.keys(DEFERRED).forEach(k=>{ const d=DEFERRED[k]; if(d && msgId && d.chatMsg===msgId && cliNorm(d.client)===cliNorm(sk)){ db.ref('meta/deferred/'+k).remove().catch(()=>{}); delete DEFERRED[k]; } });   // 같은 메시지를 다시 분석하면 교체
       const ref=db.ref('meta/deferred').push();
-      await ref.set({client:sk, items, note:o.note||'', by:senderName, ts:Date.now(), chatMsg:msgId, raw:String(o.raw||'').slice(0,300)});
-      tot.lines.push('⏳ '+sk+' 다음 주문 때 함께: '+items.map(it=>it.text||it.product).join(', ')+' (주문이 들어오면 자동으로 붙습니다)');
+      await ref.set({kind, from:(kind==='carry'&&o.holdFrom)?o.holdFrom:null, client:sk, items, note:o.note||'', by:senderName, ts:Date.now(), chatMsg:msgId, raw:String(o.raw||'').slice(0,300)});
+      const il=items.map(it=>it.text||it.product).join(', ');
+      tot.lines.push(kind==='undated'?('🗓 '+sk+' 날짜 미정 — 사무실 보관: '+il+' (날짜가 정해지면 날짜를 적어 다시 올리거나, 미처리 패널에서 [📅 날짜 지정]을 누르세요)')
+        :kind==='carry'?('↪ '+sk+' 이월분 — 사무실 보관: '+il+(o.holdFrom?' ('+mmdd(o.holdFrom)+' 이후':' (이 거래처')+' 주문이 들어오면 자동으로 합쳐집니다)')
+        :('⏳ '+sk+' 다음 주문 때 함께: '+il+' (주문이 들어오면 자동으로 붙습니다)'));
       tot.ids.push('deferred:'+ref.key);
       continue;
     }
+    try{ settleUndated(sk, o, tot); }catch(e){ console.warn('settleUndated', e); }   // 날짜가 정해져 다시 올라온 주문이면 날짜 미정 보관분을 뺌
     const isNew = sk && !MASTER[sk];
     if(isNew){
       MASTER[sk]={vehicle:'',single:'',specs:[]};
@@ -4384,10 +4391,59 @@ async function claimOrderSlot(o, sk, newId){
   }catch(e){ console.warn('claimOrderSlot', e); return null; }
 }
 
+/* 🗓 날짜 미정 보관분 정리 (v7.34): 같은 거래처가 같은 내용(품목 60% 이상 일치)을 날짜와 함께 다시 올리면 보관분을 지움 — 주문은 새 메시지의 날짜로 감 */
+function heldName(s){ return String(s||'').replace(/\s+/g,'').replace(/\d+(\.\d+)?(kg|키로|킬로|k|g|박스|box|팩|봉|개|근|마리|판)?/gi,'').replace(/[()\[\],.\/+*-]/g,'').toLowerCase(); }
+function settleUndated(sk, o, tot){
+  if(!sk || !o || !o.date) return 0;
+  const mine=(o.items||[]).map(it=>[heldName(it.text), heldName(it.product)]).reduce((a,x)=>a.concat(x),[]).filter(x=>x.length>=2);
+  if(!mine.length) return 0; let n=0;
+  Object.keys(DEFERRED).forEach(k=>{ const d=DEFERRED[k]; if(!d || d.kind!=='undated' || cliNorm(d.client)!==cliNorm(sk)) return;
+    const hs=(d.items||[]).map(it=>heldName(it.text||it.product)).filter(x=>x.length>=2); if(!hs.length) return;
+    const hit=hs.filter(h=>mine.some(m=>m===h || m.indexOf(h)>=0 || h.indexOf(m)>=0)).length;
+    if(hit/hs.length>=0.6){ tot.lines.push('🗓 날짜 확정: '+sk+' 날짜 미정 보관분('+(d.items||[]).map(it=>it.text||it.product).join(', ')+')을 '+mmdd(o.date)+' 주문으로 보고 보관 목록에서 뺐습니다');
+      db.ref('meta/deferred/'+k).remove().catch(()=>{}); delete DEFERRED[k]; n++; } });
+  return n;
+}
+/* 🏢 사무실 보관 목록 — 미처리 패널의 '사무실' 구역 안에 표시 (v7.35), 주문노트(index v4.32)의 사무실 칸에도 같은 자료가 나옴 */
+let HELD_DATE_K='';
+function heldKeys(){ return Object.keys(DEFERRED).filter(k=>DEFERRED[k]).sort((a,b)=>{ const o={undated:0,carry:1,next:2}; return (o[DEFERRED[a].kind||'next']-o[DEFERRED[b].kind||'next']) || ((DEFERRED[a].ts||0)-(DEFERRED[b].ts||0)); }); }
+function heldBlockHtml(ks){
+  const nU=ks.filter(k=>DEFERRED[k].kind==='undated').length, nC=ks.length-nU;
+  let h='<div style="display:flex;align-items:center;gap:6px;padding:6px 9px;background:#5b4a2a;color:#fff;border-radius:8px 8px 0 0;font-size:13px;font-weight:800">📌 보관 중 <span style="font-weight:400;font-size:11.5px;opacity:.9">'+[nU?'날짜 미정 '+nU:'', nC?'이월분 '+nC:''].filter(Boolean).join(' · ')+'</span></div>'
+    +'<div style="border:1px solid #cdbf9f;border-top:none;border-radius:0 0 8px 8px;background:#fffdf7;margin-bottom:8px">';
+  ks.forEach(k=>{ const d=DEFERRED[k], kind=d.kind||'next', un=kind==='undated';
+    const tag=un?'🗓 날짜 미정':(kind==='carry'?'↪ 이월분'+(d.from?' · '+mmdd(d.from)+'부터':''):'⏳ 다음 주문 때');
+    h+='<div style="padding:7px 9px;border-top:1px dashed #e3d9c1">'
+      +'<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span style="background:'+(un?'#b35c00':'#1a4f9c')+';color:#fff;border-radius:5px;padding:1px 6px;font-size:11px;font-weight:800;white-space:nowrap">'+tag+'</span><b style="font-size:14px">'+esc(d.client)+'</b>'
+      +'<span style="flex:1"></span><span style="font-size:10.5px;color:var(--muted);white-space:nowrap">'+esc(d.by||'')+' '+new Date(d.ts||0).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' 접수</span></div>'
+      +'<div style="font-size:13px;margin:3px 0 5px">'+esc((d.items||[]).map(it=>it.text||it.product).join(', '))+(d.note?' <span style="color:#8a1c1c">📝 '+esc(d.note)+'</span>':'')+'</div>'
+      +(HELD_DATE_K===k?'<div style="display:flex;gap:5px;align-items:center;margin-bottom:4px"><input type="date" id="heldDateIn" value="'+esc(todayStr())+'" style="font-size:14px;padding:5px 6px;border:1px solid var(--line);border-radius:6px"><button onclick="heldToOrder(\''+esc(k)+'\',document.getElementById(\'heldDateIn\').value,this)" style="border:none;background:#1f6b3a;color:#fff;border-radius:6px;padding:6px 10px;font-size:12.5px;font-weight:800;cursor:pointer">이 날짜 주문으로</button><button onclick="HELD_DATE_K=\'\';renderSide()" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:6px 8px;font-size:12px;cursor:pointer">취소</button></div>':'')
+      +'<div style="display:flex;gap:5px;flex-wrap:wrap;font-size:12px">'
+      +'<button onclick="HELD_DATE_K=\''+esc(k)+'\';renderSide()" style="border:1px solid #1f6b3a;background:#fff;color:#1f6b3a;border-radius:6px;padding:4px 8px;font-weight:800;cursor:pointer">📅 날짜 지정</button>'
+      +'<button onclick="heldDone(\''+esc(k)+'\')" style="border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:6px;padding:4px 8px;font-weight:800;cursor:pointer">✔ 전산처리함</button>'
+      +(d.chatMsg?'<button onclick="try{jumpTo(\''+esc(d.chatMsg)+'\')}catch(e){}" style="border:1px solid var(--line);background:#fff;border-radius:6px;padding:4px 8px;cursor:pointer">원문</button>':'')
+      +'<span style="flex:1"></span><span onclick="delDeferred(\''+esc(k)+'\')" title="보관 취소(삭제)" style="cursor:pointer;opacity:.6;padding:4px">🗑</span></div></div>'; });
+  return h+'<div style="padding:5px 9px;font-size:11px;color:#777;border-top:1px dashed #e3d9c1">※ 날짜 미정: 같은 내용이 날짜와 함께 다시 올라오면 자동으로 빠집니다. 이월분: 그 거래처 주문이 들어오면 자동으로 합쳐집니다.</div></div>';
+}
+async function heldToOrder(k, date, btn){
+  const d=DEFERRED[k]; if(!d) return; if(!/^\d{4}-\d{2}-\d{2}$/.test(String(date||''))){ alert('날짜를 고르세요'); return; }
+  if(btn){ btn.disabled=true; btn.textContent='옮기는 중…'; }
+  const parsed=[{date, vehicle:'미지정', client:d.client, raw:d.raw||'', note:d.note||'', items:(d.items||[]).map(it=>({product:it.product||'', text:it.text||it.product||'', price:it.price||''}))}];
+  try{ await db.ref('meta/deferred/'+k).remove(); delete DEFERRED[k]; HELD_DATE_K='';
+    const tot=await createOrders('', null, d.chatMsg||null, d.by||MYNAME, false, null, parsed);
+    if(!tot || !(tot.ids||[]).length) throw new Error('주문이 만들어지지 않았습니다'+(tot&&tot.lines&&tot.lines.length?' — '+tot.lines.join(' / '):''));
+    toast('📅 '+d.client+' → '+mmdd(date)+' 주문으로 옮겼습니다', 3500); renderSideSafe();
+  }catch(e){ try{ await db.ref('meta/deferred/'+k).set(d); }catch(e2){} alert('옮기지 못했습니다: '+(e.message||e)+'\n보관 목록에 그대로 두었습니다.'); renderSideSafe(); }
+}
+async function heldDone(k){ const d=DEFERRED[k]; if(!d) return;
+  if(!confirm(d.client+' — '+(d.items||[]).map(it=>it.text||it.product).join(', ')+'\n\n전산처리를 마쳤으면 [확인]을 누르세요. 보관 목록에서 빠집니다.')) return;
+  try{ await db.ref('meta/deferredDone').push().set(Object.assign({}, d, {doneBy:MYNAME, doneAt:Date.now()})); }catch(e){}
+  try{ await db.ref('meta/deferred/'+k).remove(); toast('✔ '+d.client+' 보관분 전산처리 완료로 정리'); }catch(e){ alert('실패: '+(e.message||e)); } }
 /* ⏳ 대기함에서 이 거래처의 이월분을 꺼내 toAdd에 넣고 대기함에서 삭제 (v6.40) */
 function pullDeferred(sk, order, toAdd, tot, msgId){
   if(!sk) return 0;
-  const hits=Object.keys(DEFERRED).filter(k=>DEFERRED[k] && cliNorm(DEFERRED[k].client)===cliNorm(sk));
+  const od=String((order&&order.date)||'');
+  const hits=Object.keys(DEFERRED).filter(k=>{ const d=DEFERRED[k]; return d && d.kind!=='undated' && cliNorm(d.client)===cliNorm(sk) && (!d.from || !od || od>=d.from); });   // v7.34: 날짜 미정 보관분은 여기서 합치지 않음(같은 내용이 날짜와 함께 다시 올라오면 settleUndated가 뺌)
   if(!hits.length) return 0;
   let n=0;
   hits.forEach(k=>{
@@ -4474,8 +4530,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.33';
-const APP_BUILD=733;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.35';
+const APP_BUILD=735;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
@@ -5161,7 +5217,7 @@ function renderSideCore(){
   try{ const mb=document.querySelector('.mnav button:last-child'); if(mb){ const prod=CUR_ROOM&&CUR_ROOM.id==='prod'; mb.childNodes[0].textContent=prod?'🏭 작업보드 ':'📋 미처리 주문 '; } }catch(e){}
   document.getElementById('curDate').textContent=mmdd(PANEL_DATE)||'--.--';
   // 뱃지: 오늘 미처리 / 확인방 대기
-  const nToday=pendListFor(todayStr()).length+carryList().length;
+  const nToday=pendListFor(todayStr()).length+carryList().length+(function(){ try{ return heldKeys().length; }catch(e){ return 0; } })();   // v7.34: 사무실 보관분도 뱃지에 포함
   const pb=document.getElementById('pendBadge'), mb=document.getElementById('mBadge');
   pb.style.display=nToday?'':'none'; pb.textContent=nToday;
   mb.style.display=nToday?'':'none'; mb.textContent=nToday;
@@ -5261,21 +5317,8 @@ function renderPend(){
     const err=document.createElement('div'); err.style.cssText='margin:2px 0 8px;padding:6px 8px;background:#fdecec;border:1px solid #e8a9a4;border-radius:8px;font-size:11.5px;color:#8a1c1c';
     err.textContent='📅 날짜 변경 목록 오류: '+(e&&e.message||e); box.appendChild(err); console.error('dateChange', e);
   }
-  // ⏳ 다음 주문 대기 (거래처별 이월분)
-  { const ks=Object.keys(DEFERRED).filter(k=>DEFERRED[k]).sort((a,b)=>(DEFERRED[a].ts||0)-(DEFERRED[b].ts||0));
-    if(ks.length && PANEL_DATE===todayStr()){
-      const h=document.createElement('div');
-      h.style.cssText='display:inline-flex;align-items:center;gap:6px;margin:2px 0 6px;padding:3px 10px;background:#eef3fb;border:1px solid #b9cbe4;border-radius:12px;font-size:12px;color:#1a4f9c;font-weight:800;cursor:pointer';
-      h.innerHTML=(DEF_OPEN?'▾':'▸')+' ⏳ 다음 주문 대기 '+ks.length+'건';
-      h.title='그 거래처 주문이 들어오면 자동으로 붙습니다 · 눌러서 목록 '+(DEF_OPEN?'접기':'보기');
-      h.onclick=()=>{ DEF_OPEN=!DEF_OPEN; renderSide(); };
-      box.appendChild(h);
-      if(DEF_OPEN){
-        const list=document.createElement('div'); list.style.cssText='margin:0 0 8px;padding:6px 8px;background:#f6f9fe;border:1px solid #d6e2f5;border-radius:8px;font-size:12.5px';
-        list.innerHTML=ks.map(k=>{ const d=DEFERRED[k]; return '<div style="display:flex;gap:6px;align-items:center;padding:3px 0;border-bottom:1px dashed #d6e2f5"><b style="min-width:70px">'+esc(d.client)+'</b><span style="flex:1">'+esc((d.items||[]).map(it=>it.text||it.product).join(', '))+(d.note?' <span style="color:#8a1c1c">📝 '+esc(d.note)+'</span>':'')+'</span><span style="font-size:10.5px;color:var(--muted);white-space:nowrap">'+esc(d.by||'')+' '+new Date(d.ts||0).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+'</span><span onclick="delDeferred(\''+esc(k)+'\')" title="이월 취소" style="cursor:pointer;opacity:.6">🗑</span></div>'; }).join('');
-        box.appendChild(list);
-      }
-    } }
+  // v7.35: 날짜 미정 · 이월 보관분은 아래 차량별 목록의 '사무실' 구역 안에 보임
+  const held=(PANEL_DATE===todayStr())?heldKeys():[];
   // ⚠ 이월 미처리 (오늘 보기일 때만 맨 위)
   if(PANEL_DATE===todayStr()){
     try{ const un=unparsedList(true).length; if(un){ const b=document.createElement('button'); b.textContent='🔁 분석 안 된 주문 메시지 '+un+'건 다시 분석'; b.style.cssText='width:100%;margin:2px 0 6px;border:1px solid #7a5a00;background:#fff6e6;color:#7a5a00;border-radius:6px;padding:7px;font-size:12px;font-weight:800;cursor:pointer'; b.onclick=()=>sweepUnparsed(true); box.appendChild(b); } }catch(e){}
@@ -5291,20 +5334,22 @@ function renderPend(){
       carry.forEach(o=>{ const c=buildOrderCard(o); c.style.borderLeftColor='#b23b32'; box.appendChild(c); });
     }
   }
-  if(!list.length){
+  if(!list.length && !held.length){
     const e=document.createElement('div'); e.className='empty';
     e.innerHTML=doneN?'🎉 이 날짜의 주문이 모두 처리되어<br>확인방으로 넘어갔습니다':'이 날짜에 미처리 주문이 없습니다';
     box.appendChild(e); return;
   }
   const g={};
   list.forEach(o=>{ const v=normVeh(o.vehicle||'미지정'); (g[v]=g[v]||[]).push(o); });
+  if(held.length && !g['사무실']) g['사무실']=[];   // 보관분만 있어도 사무실 구역을 만듦
   const vehicles=VORDER.filter(v=>g[v]).concat(Object.keys(g).filter(v=>!VORDER.includes(v)));
   [...new Set(vehicles)].forEach(v=>{
     const h=document.createElement('div'); h.className='veh-h';
-    h.innerHTML='<span class="v">'+esc(v)+'</span><span class="n">'+g[v].length+'곳</span>';
+    h.innerHTML='<span class="v">'+esc(v)+'</span><span class="n">'+g[v].length+'곳'+((v==='사무실'&&held.length)?' · 보관 '+held.length+'건':'')+'</span>';
     box.appendChild(h);
     g[v].sort((a,b)=>coCmp(a.client,b.client))
         .forEach(o=>box.appendChild(buildOrderCard(o)));
+    if(v==='사무실' && held.length){ const w=document.createElement('div'); w.innerHTML=heldBlockHtml(held); box.appendChild(w); }   // 날짜 미정 · 이월 보관분
   });
   renderFolded(box, folded);
 }
@@ -5630,7 +5675,7 @@ function headerDateOf(text, ref){
   }
   return '';
 }
-async function delDeferred(k){ const d=DEFERRED[k]; if(!d) return; if(!confirm(d.client+' 다음 주문 이월분을 취소할까요?')) return; try{ await db.ref('meta/deferred/'+k).remove(); }catch(e){ alert('실패: '+e.message); } }
+async function delDeferred(k){ const d=DEFERRED[k]; if(!d) return; if(!confirm(d.client+' 보관분('+(d.kind==='undated'?'날짜 미정':'이월')+')을 지울까요?\n(전산처리를 마친 것이면 [✔ 전산처리함]을 쓰세요)')) return; try{ await db.ref('meta/deferred/'+k).remove(); }catch(e){ alert('실패: '+e.message); } }
 /* 📝 주문 메모 수정 */
 async function editNote(id){
   const o=ORDERS[id]; if(!o) return;
