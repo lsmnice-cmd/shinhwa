@@ -706,6 +706,7 @@ let seenHashes=new Set();
 //   스크립트 맨 위에서 선언해야 합니다(아래쪽에 두면 TDZ 경합으로 로드 실패가 납니다).
 let LEARNED={perCustomer:{},global:{}};   // 카톡 은어 → ERP 정식 상품명 (학습사전 시트)
 let ALIASES={};     // 카톡 표현 → 정식 거래처명 (거래처별칭 시트 — 거래처명 고치면 학습)
+var HELD={};        // [v4.32] 사무실 보관분 (meta/deferred) — 날짜 미정 · 이월분 · 다음 주문 때. 주문방이 넣고 뺌
 var WORKM={};       // [v4.31] 작업기계 학습 (meta/workMachine) — 거래처|상품 → S(육절기)/B(골절기)/X(작업 아님)
 var ERPMAP={};      // [v4.30] 거래처 코드 학습 (회사 고정 db 포함) — 미트/푸드 표시용
 let RECENT={};      // 거래처 → [{item,cnt,last}]  ERP 최근 구매이력 (드라이브 스냅샷)
@@ -917,6 +918,7 @@ async function onSignedIn(u){
   // [v4.27] 최근 45일치만 구독 (전체 구독 = 열 때마다 전체 다운로드 → Firebase 한도 초과 원인).
   //         더 옛 주문이 필요하면 상단 [📜 이전 주문 전체] 버튼.
   const _ordLo=(()=>{ const d=new Date(Date.now()-45*86400000); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
+  try{ db.ref('meta/deferred').on('value', s=>{ HELD=s.val()||{}; try{ if(fbReady) renderNote(); }catch(e){} }, ()=>{}); }catch(e){}   // [v4.32]
   try{ db.ref('meta/workMachine').on('value', s=>{ WORKM=s.val()||{}; try{ if(fbReady) renderNote(); }catch(e){} }, ()=>{}); }catch(e){}   // [v4.31]
   try{ db.ref('erpmap').on('value', s=>{ ERPMAP=s.val()||{}; try{ if(fbReady) renderAll(); }catch(e){} }, ()=>{}); }catch(e){}   // [v4.30]
   window.ORD_REF=db.ref('orders').orderByChild('date').startAt(_ordLo);
@@ -2869,6 +2871,9 @@ function buildNoteTable(wrap, date, workMode){
     const gk=(o.client||'')+((o.shipSeq>1)?('\u0001'+o.shipSeq):'');
     (g[v][gk]=g[v][gk]||[]).push(o);
   });
+  // [v4.32] 날짜 미정 · 이월 보관분 — 오늘 이후 날짜의 노트에서 '사무실' 칸 맨 아래에 계속 보임(인쇄 포함). 작업용 노트에는 넣지 않음
+  const heldKs=(!workMode && date>=todayStr())?Object.keys(HELD||{}).filter(k=>HELD[k] && HELD[k].client).sort((a,b)=>{ const o={undated:0,carry:1,next:2}; return (o[HELD[a].kind||'next']-o[HELD[b].kind||'next'])||((HELD[a].ts||0)-(HELD[b].ts||0)); }):[];
+  if(heldKs.length && !g['사무실']) g['사무실']={};
   const vehicles=VORDER.filter(v=>g[v]).concat(Object.keys(g).filter(v=>!VORDER.includes(v)));
   const uniqVeh=[...new Set(vehicles)];
 
@@ -2899,7 +2904,7 @@ function buildNoteTable(wrap, date, workMode){
       html+='<div class="veh-sec" data-veh="'+esc(vv)+'">';
       html+='<div class="veh-page-head"><span class="vp-veh">'+esc(vv)+'</span>'
           +'<span class="vp-meta">'+date.replace(/-/g,'. ')+' ('+'일월화수목금토'[new Date(date).getDay()]+') · 거래처 '
-          +clients.length+'곳 · 품목 '+itemCount+'건</span></div>';
+          +clients.length+'곳 · 품목 '+itemCount+'건'+((vv==='사무실'&&heldKs.length)?' · 보관 '+heldKs.length+'건':'')+'</span></div>';
       html+='<table class="note'+(workMode?' work-note':'')+'"><colgroup><col class="c-cli"><col class="c-item"><col class="c-work"></colgroup>';
       html+='<thead><tr><th>거래처</th><th>품목 / 원산지 / 중량</th><th class="work">작업</th></tr></thead><tbody>';
       clients.forEach(c=>{
@@ -2985,6 +2990,18 @@ function buildNoteTable(wrap, date, workMode){
         html+='<td class="items">'+(itemHtml||'<span style="color:#b71c1c;font-size:12px">⚠ 품목 없음 (분석 중단 등으로 손상된 주문) — 거래처명을 클릭해 삭제하세요</span>')+'</td>';
         html+='<td class="work"><span class="worktag '+(isDone?'done':'wait')+'" onclick="toggleDone(\''+esc(ids)+'\')">'+(isDone?'완료':'대기')+'</span></td>';
         html+='</tr>';
+      });
+      if(vv==='사무실') heldKs.forEach(k=>{   // [v4.32] 보관분 줄
+        const d=HELD[k], kind=d.kind||'next', un=kind==='undated';
+        const dv=new Date(d.ts||0), dvs=(dv.getMonth()+1)+'.'+dv.getDate();
+        const tag=un?'날짜 미정':(kind==='carry'?'이월분 · '+dvs+' 납품'+(d.from?' ('+d.from.slice(5).replace('-','.')+'부터 전산)':''):'다음 주문 때');   // [v4.33] 이월분 = 이미 납품, 전산만 대기
+        html+='<tr class="held-row" style="background:#fffaf0"><td class="cli"><b>'+esc(d.client)+'</b>'+coBadge(d.client)
+          +'<div style="margin-top:3px"><span style="display:inline-block;font-size:11px;font-weight:800;color:#fff;background:'+(un?'#b35c00':'#1a4f9c')+';border-radius:5px;padding:2px 7px">'+esc(tag)+'</span></div>'
+          +'<div style="font-size:9.5px;color:#777;font-weight:400;margin-top:2px">'+esc(d.by||'')+' '+new Date(d.ts||0).toLocaleDateString('ko-KR',{month:'numeric',day:'numeric'})+' 접수</div>'
+          +(d.note?'<div style="margin-top:3px;padding:4px 7px;background:#fdecec;border:1px solid #e8a9a4;border-radius:5px;font-size:11px;color:#8a1c1c;font-weight:800;text-align:left;white-space:pre-wrap">📝 '+esc(d.note)+'</div>':'')
+          +'</td><td class="items"><div class="item-grid">'+(d.items||[]).map(it=>'<span class="item-cell"><b>'+esc(it.text||it.product||'')+'</b>'+(it.price?' <span class="price">'+esc(it.price)+'</span>':'')+'</span>').join('')+'</div>'
+          +'<div class="no-print" style="font-size:10.5px;color:#777;margin-top:3px">'+(un?'날짜가 정해지면 주문방에 날짜와 함께 다시 올리거나, 주문방 미처리 목록에서 [📅 날짜 지정]':(kind==='carry'?'이미 납품한 것 — 이 거래처 주문이 올라오면 그 주문에 붙어 함께 전산처리됩니다':'이 거래처 주문이 주문방에 올라오면 자동으로 합쳐집니다'))+' · 전산처리를 마쳤으면 주문방에서 [✔ 전산처리함]</div></td>'
+          +'<td class="work"><span class="worktag wait" style="cursor:default">'+(kind==='carry'?'전산<br>대기':'보관')+'</span></td></tr>';
       });
       html+='</tbody></table>';
       html+='</div>';
