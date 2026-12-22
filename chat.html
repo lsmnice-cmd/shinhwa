@@ -11,12 +11,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.39 — 2026-12-22
+  신화미트 주문방 (chat.html) v7.41 — 2026-12-22
   (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
-  · v7.39: 📢 공지사항 — 관리자·팀장이 공지를 올리면 받는 직원 화면 맨 위(모든 방·생산 화면 포함)에 [✔ 확인했습니다]를 누를 때까지 계속 뜸.
-           접속 줄의 [📢 공지] = 공지함: 지난 공지, 확인 n/전체, 확인한 사람(시각)·아직 안 한 사람, 다시 알림·내리기·삭제.
-  · v7.37: 폰에서 입력칸이 화면 아래 시스템 버튼 줄에 가려지는 문제 — 화면 아래 맞춤(자동 + 접속 줄의 버전 글자를 눌러 기기별로 직접 조절).
-           날짜 미정·이월로 보관된 글은 '⚠ 주문 0건' 대신 '📌 보관'으로 표시. (Code.gs v8.7: 보관된 글을 누락으로 다시 분석하지 않게)
+  · v7.41: 입고 예정 — 글로 올린 발주에서 박스 말고 톤·kg(키로)·파렛트 수량도 읽음 ("목전지 2톤", "미박전지 1,000kg", "삼겹 1.5t").
+  · v7.40: 📤 업로드 알림 — 온라인 방 글에 "업로드"가 있으면 지정한 사람(온라인 방 접속 줄의 [🔔 업로드 알림]에서 관리자·팀장이 지정)에게 팝업.
+           [✔ 확인]을 누를 때까지 접속할 때마다 다시 뜨고, 한 명이 확인하면 같은 글의 다른 담당자 것도 닫힘.
 -->
 <style>
   :root{
@@ -1220,6 +1219,7 @@ function renderPresence(){
     +'<span onclick="fitBottomAsk()" title="버전 · 누르면 화면 아래 맞춤(입력칸이 잘릴 때)" style="font-size:10px;color:var(--muted);white-space:nowrap;cursor:pointer;text-decoration:underline dotted">v'+APP_VER+'</span>'
     +'<button onclick="toggleAlert()" title="새 메시지 소리·진동·알림 (주말·공휴일·평일 18~07시는 매너타임으로 조용)">'+(ALERT_ON?(isQuiet()?'🌙 매너타임':'🔔 알림'):'🔕 알림')+'</button>'
     +(function(){ try{ const n=ntcPending().length; return '<button onclick="ntcOpen()" title="공지함 — 지난 공지와 확인한 사람 보기"'+(n?' style="background:#fff3d6;border-color:#d9a400;font-weight:800"':'')+'>📢 공지'+(n?' '+n:'')+'</button>'; }catch(e){ return ''; } })()
+    +uplBtnHtml()
     +'<button onclick="changeName()">✏ 내 이름: '+esc(MYNAME)+'</button>'
     +'<button onclick="toggleSearch()" title="채팅 검색">🔍</button>';
 }
@@ -1589,6 +1589,7 @@ function switchRoom(id){
   CUR_ROOM=r;
   try{ history.replaceState(null,'',location.pathname+'?room='+r.id+(IS_RUNNER?'&runner=1':'')); }catch(e){}
   subscribeRoom(); renderRoomTabs();
+  try{ renderPresence(); }catch(e){}   // v7.40: 방마다 접속 줄 버튼이 다름(온라인 방의 업로드 알림)
   markRead(r.id);
   renderVehBar(); renderSetPanel();
   applySideForRoom(); setSide(SIDE);
@@ -2161,6 +2162,52 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
+/* ========== [v7.40] 📤 업로드 알림 — 온라인 방 글에 "업로드"가 있으면 지정한 사람에게 팝업(확인할 때까지 접속할 때마다 다시 뜸) ==========
+   meta/uploadTo = {uid:true} (받는 사람 · 관리자·팀장이 온라인 방 접속 줄의 [🔔 업로드 알림]에서 지정)
+   tasks/{k} = {kind:'upload', room:'online', upMsg:글ID, group, …}  — 한 사람이 [✔ 확인]하면 같은 글의 나머지 사람 것도 함께 닫힘 */
+let UPL_TO={}; const UPL_POPPED=new Set();
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db){ clearInterval(t);
+  db.ref('meta/uploadTo').on('value', s=>{ UPL_TO=s.val()||{}; try{ renderPresence(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>240) clearInterval(t); }, 500); })();
+function uplUids(){ return Object.keys(UPL_TO||{}).filter(u=>UPL_TO[u] && !(USERS[u]&&USERS[u].left)); }
+function uplNames(){ return uplUids().map(u=>{ try{ return userName(u); }catch(e){ return u; } }).join(', '); }
+function uplIsUpload(text){ return /업\s*로\s*드/.test(String(text||'')); }
+function uplBtnHtml(){ try{ if(!CUR_ROOM || CUR_ROOM.id!=='online' || !(IS_ADMIN||isLead())) return ''; const n=uplUids().length;
+  return '<button onclick="uplPick()" title="온라인 방에 \'업로드\' 글이 올라오면 팝업을 받을 사람"'+(n?'':' style="background:#fdecec;border-color:#e8a9a4;font-weight:800"')+'>🔔 업로드 알림'+(n?': '+esc(uplNames()):' 받을 사람 지정')+'</button>'; }catch(e){ return ''; } }
+function uplPick(){
+  let users=[]; try{ users=Object.keys(USERS).filter(u=>USERS[u] && !USERS[u].left && (USERS[u].email||USERS[u].nick||USERS[u].name)).map(u=>({uid:u, name:userName(u), team:USERS[u].team||''})); }catch(e){}
+  users.sort((a,b)=>(a.team||'힣').localeCompare(b.team||'힣','ko') || a.name.localeCompare(b.name,'ko'));
+  let el=document.getElementById('uplPick');
+  if(!el){ el=document.createElement('div'); el.id='uplPick'; el.style.cssText='position:fixed;inset:0;z-index:425;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:14px'; document.body.appendChild(el); }
+  el.style.display='flex';
+  el.innerHTML='<div style="background:#fff;border-radius:12px;width:min(420px,100%);max-height:86vh;overflow:auto;padding:14px"><b style="font-size:16px">🔔 업로드 알림을 받을 사람</b><div style="font-size:12px;color:#666;margin:4px 0 10px">온라인 방에 <b>"업로드"</b>가 들어간 글이 올라오면 이 사람들 화면에 팝업이 뜹니다. [✔ 확인]을 누를 때까지 접속할 때마다 다시 뜹니다. 쉬는 날을 대비해 여러 명을 골라도 되고, 한 명이 확인하면 나머지 사람 것도 함께 닫힙니다.</div>'
+    +(users.length?users.map(u=>'<label style="display:flex;align-items:center;gap:10px;padding:9px 4px;border-bottom:1px solid #eef1f5;font-size:15px;cursor:pointer"><input type="checkbox" data-uid="'+esc(u.uid)+'" '+(UPL_TO[u.uid]?'checked':'')+' style="width:20px;height:20px"><span style="flex:1">'+esc(u.name)+'</span><span style="font-size:12px;color:#888">'+esc(u.team||'')+'</span></label>').join(''):'<div style="color:#888;padding:10px 0">직원 목록을 불러오지 못했습니다</div>')
+    +'<div style="display:flex;gap:6px;margin-top:12px"><button onclick="document.getElementById(\'uplPick\').style.display=\'none\'" style="flex:1;padding:11px;border:1px solid #ccd3dc;background:#fff;border-radius:8px;font-weight:800;cursor:pointer">취소</button><button onclick="uplPickSave()" style="flex:2;padding:11px;border:none;background:#1a4f9c;color:#fff;border-radius:8px;font-weight:800;cursor:pointer">저장</button></div></div>';
+}
+async function uplPickSave(){
+  const v={}; document.querySelectorAll('#uplPick input[data-uid]').forEach(c=>{ if(c.checked) v[c.dataset.uid]=true; });
+  try{ await db.ref('meta/uploadTo').set(v); UPL_TO=v; document.getElementById('uplPick').style.display='none'; toast('업로드 알림 받을 사람을 저장했습니다'); renderPresence(); }
+  catch(e){ alert('저장 실패: '+(e.message||e)); }
+}
+async function uplNotify(msgId, text){      // 글을 보낸 사람 화면에서 실행 — 지정된 사람마다 쪽지(팝업)를 만듦
+  try{
+    if(!CUR_ROOM || CUR_ROOM.id!=='online' || !uplIsUpload(text) || !ME) return 0;
+    const uids=uplUids().filter(u=>u!==ME.uid); if(!uids.length) return 0;
+    const upd={}, now=Date.now(), group=uids.length>1?('u'+now.toString(36)):null;
+    uids.forEach(u=>{ const k=db.ref('tasks').push().key; upd['tasks/'+k]={to:u, toName:userName(u), from:ME.uid, fromName:MYNAME, text:String(text).slice(0,600), kind:'upload', room:'online', upMsg:msgId||null, ts:now, status:'open', group:group, groupTo:group?'업로드 담당':null}; });
+    await db.ref().update(upd); return uids.length;
+  }catch(e){ return 0; }
+}
+async function uplAck(id){      // 확인 → 같은 글로 간 다른 사람 것도 함께 닫음
+  const t=TASKS[id]; if(!t) return; const now=Date.now(), up={};
+  const ids=t.group?Object.keys(TASKS).filter(k=>TASKS[k]&&TASKS[k].group===t.group&&TASKS[k].status==='open'):[id];
+  if(ids.indexOf(id)<0) ids.push(id);
+  ids.forEach(k=>{ up['tasks/'+k+'/status']='done'; up['tasks/'+k+'/doneAt']=now; up['tasks/'+k+'/doneBy']=MYNAME; up['tasks/'+k+'/seen']=1; up['tasks/'+k+'/ack']=1; });
+  try{ await db.ref().update(up); toast('✔ 업로드 확인'); }catch(e){ alert('저장 실패: '+(e.message||e)); }
+  try{ const left=myOpenTasks().filter(k=>ids.indexOf(k)<0 && TASKS[k].kind==='upload'); if(left.length) uplRepop(); else closeTaskPop(); }catch(e){}
+}
+function uplGoRoom(){ try{ closeTaskPop(); if(typeof PROD!=='undefined' && PROD.open && typeof prodClose==='function') prodClose(); switchRoom('online'); }catch(e){} }
+function uplRepop(){ try{ UPL_POPPED.clear(); checkTaskPopup(); }catch(e){} }
+
 /* ========== [v7.39] 📢 공지사항 — 채팅 화면 맨 위에 띄우고 [확인했습니다]를 받음. 누가 언제 확인했는지는 공지함에서 봄 ==========
    저장: meta/notices/{id} = {text, by, byName, ts, to('전체' 또는 팀 이름), targets:{uid:이름}, acks:{uid:{at,name}}, closed, closedAt}
    · 올리기: 관리자·팀장 (접속 줄의 [📢 공지] → 공지함 맨 위)
@@ -2322,7 +2369,7 @@ function inbJump(msgId, room){ try{ if(CUR_ROOM.id!==room) switchRoom(room); }ca
 function inbSupNorm(s){ s=String(s||'').replace(/\s*(사장님|대표님|부장님|과장님|실장님|님)$/,'').trim(); if(/^아슬란/.test(s)) s='아슬란미트'; return s; }
 function inbParseText(text){
   const lines=String(text||'').split(/\n/).map(x=>x.trim()).filter(Boolean); let sup=''; const items=[];
-  const Q1=/^(.+?)\s*(\d+(?:\.\d+)?\s*(?:박스|box|bx|키로|킬로|kg|개|팩|봉|마리|근|판|b|k)(?![A-Za-z]))\s*(.*)$/i, Q2=/^(.+?)\s+(\d+(?:\.\d+)?)$/;
+  const Q1=/^(.+?)\s*(\d[\d,]*(?:\.\d+)?\s*(?:박스|box|bx|톤|ton|키로그램|킬로그램|키로|킬로|kg|㎏|파렛트|팔레트|파레트|plt|개|팩|봉|마리|근|판|b|k|t)(?![A-Za-z]))\s*(.*)$/i, Q2=/^(.+?)\s+(\d[\d,]*(?:\.\d+)?)$/;   // v7.41: 톤·kg(1,000kg)·파렛트도 읽음
   lines.forEach(l=>{
     if(/발주/.test(l)){ const t=l.replace(/발주.*$/,'').replace(/^[\s\-–—*·[\]()]+|[\s\-–—:*·[\]()]+$/g,''); if(t && !sup) sup=inbSupNorm(t); return; }
     let m=l.match(Q1); if(m){ items.push({name:m[1].replace(/[\s\-:·]+$/,''), qty:m[2].replace(/\s+/g,''), note:(m[3]||'').trim()}); return; }
@@ -2343,9 +2390,9 @@ async function inbRegister(msgId, sup, items){   // 등록(같은 메시지를 �
 async function analyzeInbound(msgId, auto){
   const m=CHAT[msgId]; if(!m || m.deleted) return;
   if(!(m.photo && m.photo.id)){   // 글: "발주"가 들어 있는 글만, AI 없이 바로 읽어 등록
-    if(!/발주/.test(String(m.text||''))){ if(!auto) alert('글에 "발주"가 들어 있어야 입고 예정으로 읽습니다.\n예)\n법인팜 발주\n암삼겹살 3박스\n미박전지 4박스'); return; }
+    if(!/발주/.test(String(m.text||''))){ if(!auto) alert('글에 "발주"가 들어 있어야 입고 예정으로 읽습니다.\n예)\n법인팜 발주\n암삼겹살 3박스\n미박전지 500kg\n목전지 2톤'); return; }
     const r=inbParseText(m.text);
-    if(!r.items.length){ if(!auto) alert('품목을 찾지 못했습니다.\n한 줄에 "품목 수량"으로 적어 주세요. 예) 암삼겹살 3박스'); return; }
+    if(!r.items.length){ if(!auto) alert('품목을 찾지 못했습니다.\n한 줄에 "품목 수량"으로 적어 주세요. 예) 암삼겹살 3박스 / 미박전지 500kg / 목전지 2톤'); return; }
     if(inbSameAsRegistered(m, r.supplier, r.items)){ if(!auto) toast('이미 같은 내용으로 등록되어 있습니다', 2500); return; }
     if(m.inbGrp && Object.keys(INB).some(id=>INB[id] && INB[id].grp===m.inbGrp) && !confirm('이 발주는 이미 입고 예정에 등록되어 있습니다.\n바뀐 내용으로 다시 등록할까요? (이전 목록과 체크는 지워집니다)')) return;
     try{ await inbRegister(msgId, r.supplier, r.items); }catch(e){ alert('등록 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/inbound 쓰기가 막힌 것입니다)'); }
@@ -2391,7 +2438,7 @@ function inbReviewRender(){
   v.items.forEach((x,i)=>{ h+='<div style="display:flex;gap:5px;margin-bottom:5px;align-items:center;'+(x.recv?'opacity:.55':'')+'">'
     +'<button type="button" onclick="inbRevRecv('+i+')" title="누르면 미입고 ↔ 입고됨" style="width:58px;padding:8px 0;border-radius:6px;font-size:12px;font-weight:800;cursor:pointer;border:1px solid '+(x.recv?'#bbb':'#1f6b3a')+';background:'+(x.recv?'#eee':'#e7f2ea')+';color:'+(x.recv?'#666':'#1f6b3a')+'">'+(x.recv?'입고됨':'미입고')+'</button>'
     +'<input value="'+esc(x.name)+'" oninput="inbRevSet('+i+',\'name\',this.value)" placeholder="품목" style="'+st+';flex:3">'
-    +'<input value="'+esc(x.qty)+'" oninput="inbRevSet('+i+',\'qty\',this.value)" placeholder="10박스" style="'+st+';flex:1.2">'
+    +'<input value="'+esc(x.qty)+'" oninput="inbRevSet('+i+',\'qty\',this.value)" placeholder="10박스·500kg·2톤" style="'+st+';flex:1.2">'
     +'<button type="button" onclick="inbRevDel('+i+')" style="width:30px;border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:6px;padding:8px 0;cursor:pointer">✕</button></div>'; });
   h+='<button type="button" onclick="inbRevAdd()" style="width:100%;padding:8px;border:1px dashed #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;font-weight:800;font-size:13px;cursor:pointer;margin:2px 0 10px">＋ 품목 줄 추가</button>'
     +'<div style="display:flex;gap:6px"><button onclick="inbReviewClose()" style="flex:1;padding:12px;border:1px solid #ccd3dc;border-radius:8px;background:#fff;font-size:15px;font-weight:800;cursor:pointer">취소</button>'
@@ -3943,6 +3990,7 @@ async function sendMsg(){
   btn.disabled=false;
   sendPushOut(text);                                                    // 📲 다른 기기들에 시스템 푸시
   inbAuto(ref.key, text);                                               // v7.29: 입출고 방 글에 '발주'가 있으면 입고 예정으로 바로 등록
+  uplNotify(ref.key, text);                                             // v7.40: 온라인 방 글에 '업로드'가 있으면 지정한 사람에게 팝업
   if(selfParse) processMessage(ref.key, Object.assign({},msg,{replyTo:rTo||null}), tok);   // 자동처리 화면 없을 때만 내가 파싱
 }
 
@@ -4670,8 +4718,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.39';
-const APP_BUILD=739;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.41';
+const APP_BUILD=741;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
@@ -4982,7 +5030,7 @@ async function saveTask(target){
 function myOpenTasks(){ return Object.keys(TASKS).filter(id=>TASKS[id]&&ME&&TASKS[id].to===ME.uid&&TASKS[id].status==='open'); }
 function taskBlock(id, t, mine){
   const when=new Date(t.ts||0).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
-  let h='<div class="tk '+(t.status==='fail'?'fail':t.status==='done'?'done':'')+'"><div class="t">'+(t.kind==='notice'?'📢 ':'')+esc(t.text)+(t.groupTo?' <span style="font-size:11px;color:var(--muted);font-weight:400">['+esc(t.groupTo)+']</span>':'')+'</div>'
+  let h='<div class="tk '+(t.status==='fail'?'fail':t.status==='done'?'done':'')+'"><div class="t" style="white-space:pre-wrap">'+(t.kind==='notice'?'📢 ':t.kind==='upload'?'📤 ':'')+esc(t.text)+(t.groupTo?' <span style="font-size:11px;color:var(--muted);font-weight:400">['+esc(t.groupTo)+']</span>':'')+'</div>'
     +'<div class="m">'+(mine?'지시: '+esc(t.fromName||''):'대상: '+esc(t.toName||''))+' · '+when
     +(!mine&&t.seenAt&&t.status==='open'?' · 👁 확인함':'')
     +(t.status==='done'?' · ✅ 완료'+(t.doneAt?' '+new Date(t.doneAt).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''):'')
@@ -4992,6 +5040,7 @@ function taskBlock(id, t, mine){
     +((t.fbPhotos||[]).length?'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:5px">'+(t.fbPhotos||[]).map(pid=>'<img src="https://drive.google.com/thumbnail?id='+esc(pid)+'&sz=w160" onclick="openLightbox(\''+esc(pid)+'\')" style="width:58px;height:58px;object-fit:cover;border-radius:6px;border:1px solid var(--line);cursor:pointer">').join('')+'</div>':'');
   if(mine && t.status==='open'){
     if(t.kind==='notice') h+='<div class="b"><button style="background:#1a4f9c;color:#fff" onclick="taskAckSeen(\''+id+'\')">👁 확인했음</button></div>';
+    else if(t.kind==='upload') h+='<div class="b"><button style="background:#1f6b3a;color:#fff" onclick="uplAck(\''+id+'\')">✔ 확인 (업로드 처리)</button><button style="background:#eee" onclick="uplGoRoom()">🛒 온라인 방 보기</button></div>';
     else if(t.kind==='prep') h+='<div class="b"><button style="background:#b35c00;color:#fff" onclick="closeTaskPop&&closeTaskPop();prodOpenPrep(\''+esc(t.prepDate||'')+'\')">📦 준비 입력 열기</button>'
       +'<button style="background:#1f6b3a;color:#fff" onclick="taskDone(\''+id+'\')">✅ 완료</button></div>';
     else if(t.kind==='fmt') h+='<div class="b"><button style="background:#8a1c1c;color:#fff" onclick="fmtFix(\''+id+'\')">✏ 바로 수정</button>'
@@ -5324,16 +5373,16 @@ function checkTaskPopup(){
   if(!ME || IS_RUNNER) return;
   if(TASK_SEEN===null){ try{ TASK_SEEN=new Set(JSON.parse(localStorage.getItem('shinwha_task_seen')||'[]')); }catch(e){ TASK_SEEN=new Set(); } }
   const open=myOpenTasks();
-  const fresh=open.filter(id=>!TASK_SEEN.has(id) && !TASKS[id].seenAt);   // v7.23: 본 기록을 쪽지 자체(seenAt)에도 남김 → 브라우저 기록이 지워지거나 다른 기기로 접속해도 다시 뜨지 않음
+  const fresh=open.filter(id=>TASKS[id].kind==='upload' ? !UPL_POPPED.has(id) : (!TASK_SEEN.has(id) && !TASKS[id].seenAt));   // v7.40: 업로드 알림은 확인할 때까지 접속할 때마다 다시 뜸(이 화면에서는 한 번)   // v7.23: 본 기록을 쪽지 자체(seenAt)에도 남김 → 브라우저 기록이 지워지거나 다른 기기로 접속해도 다시 뜨지 않음
   if(!fresh.length) return;
   const pop=document.getElementById('taskPop');
-  pop.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>'+(fresh.every(id=>TASKS[id]&&TASKS[id].kind==='fmt')?'📝 주문 등록 확인':fresh.every(id=>TASKS[id]&&TASKS[id].kind==='prep')?'📦 원료 요청':'✅ 새 업무요청')+' '+fresh.length+'건</b><button onclick="closeTaskPop()" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button></div>'
+  pop.innerHTML='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>'+(fresh.every(id=>TASKS[id]&&TASKS[id].kind==='upload')?'📤 온라인 업로드 알림':fresh.every(id=>TASKS[id]&&TASKS[id].kind==='fmt')?'📝 주문 등록 확인':fresh.every(id=>TASKS[id]&&TASKS[id].kind==='prep')?'📦 원료 요청':'✅ 새 업무요청')+' '+fresh.length+'건</b><button onclick="closeTaskPop()" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button></div>'
     +open.map(id=>taskBlock(id,TASKS[id],true)).join('')
     +'<button onclick="closeTaskPop();setSide(\'task\');goPage(1)" style="width:100%;margin-top:6px;border:none;background:var(--ink);color:#fff;border-radius:8px;padding:10px;font-weight:800;cursor:pointer">업무요청 탭에서 보기</button>';
   document.getElementById('taskPopBg').classList.add('on');
-  open.forEach(id=>TASK_SEEN.add(id));
+  open.forEach(id=>{ if(TASKS[id].kind==='upload') UPL_POPPED.add(id); else TASK_SEEN.add(id); });
   try{ localStorage.setItem('shinwha_task_seen', JSON.stringify([...TASK_SEEN].filter(id=>TASKS[id]&&TASKS[id].status==='open').slice(-500))); }catch(e){}   // v7.23: 아직 열려 있는 것만 기억(오래된 미완료 건이 목록에서 밀려나 다시 뜨던 문제 방지)
-  try{ const now=Date.now(), up={}; open.forEach(id=>{ if(!TASKS[id].seenAt) up['tasks/'+id+'/seenAt']=now; }); if(Object.keys(up).length) db.ref().update(up).catch(()=>{}); }catch(e){}
+  try{ const now=Date.now(), up={}; open.forEach(id=>{ if(!TASKS[id].seenAt && TASKS[id].kind!=='upload') up['tasks/'+id+'/seenAt']=now; }); if(Object.keys(up).length) db.ref().update(up).catch(()=>{}); }catch(e){}
   try{ beep(); if(navigator.vibrate) navigator.vibrate([120,60,120]); }catch(e){}
 }
 function closeTaskPop(){ document.getElementById('taskPopBg').classList.remove('on'); }
