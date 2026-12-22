@@ -11,11 +11,12 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.36 — 2026-12-20
+  신화미트 주문방 (chat.html) v7.39 — 2026-12-22
   (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
-  · v7.36: 이월분 = 올린 날 이미 납품한 것, 전산처리만 다음 주문 때. 사무실 칸에 '○.○ 납품 · 전산 대기'로 표시, 그 거래처 주문(지정일 이후)에 붙을 때
-           품목에 '※이월(○.○ 납품·전산만)'을 달아 다시 보내지 않게 함. 붙일 주문이 이미 있으면 올리는 즉시 붙임.
-  · v7.35: 날짜 미정 · 이월 보관분을 따로 떼지 않고 차량별 목록의 '사무실' 구역 안에 표시 (주문노트 index v4.32의 사무실 칸에도 같이 나옴).
+  · v7.39: 📢 공지사항 — 관리자·팀장이 공지를 올리면 받는 직원 화면 맨 위(모든 방·생산 화면 포함)에 [✔ 확인했습니다]를 누를 때까지 계속 뜸.
+           접속 줄의 [📢 공지] = 공지함: 지난 공지, 확인 n/전체, 확인한 사람(시각)·아직 안 한 사람, 다시 알림·내리기·삭제.
+  · v7.37: 폰에서 입력칸이 화면 아래 시스템 버튼 줄에 가려지는 문제 — 화면 아래 맞춤(자동 + 접속 줄의 버전 글자를 눌러 기기별로 직접 조절).
+           날짜 미정·이월로 보관된 글은 '⚠ 주문 0건' 대신 '📌 보관'으로 표시. (Code.gs v8.7: 보관된 글을 누락으로 다시 분석하지 않게)
 -->
 <style>
   :root{
@@ -32,7 +33,7 @@
   html,body{height:100%}
   body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:14px;
        -webkit-text-size-adjust:100%;overflow:hidden;
-       display:flex;flex-direction:column;height:100vh;height:100dvh}
+       display:flex;flex-direction:column;height:100vh;height:calc(100dvh - var(--bpad, 0px))}   /* v7.37: --bpad = 아래쪽 시스템 버튼 줄에 가려지는 만큼 줄임 */
 
   header.top{position:relative;z-index:50;background:var(--ink);color:#f5f2ea;display:flex;align-items:center;
              gap:10px;padding:9px 14px;border-bottom:3px solid var(--accent)}
@@ -76,7 +77,7 @@
   .mbg{display:none;position:fixed;inset:0;z-index:350;background:rgba(0,0,0,.4)}
   .mbg.on{display:flex;align-items:center;justify-content:center;padding:12px}
   /* v7.10: 생산 탭 — 채팅 자리에 생산 화면을 끼움 */
-  #chatPane.prodmode > *:not(#roomTabs):not(#prodBg){display:none!important}
+  #chatPane.prodmode > *:not(#roomTabs):not(#prodBg):not(#noticeBar){display:none!important}   /* v7.39: 공지는 생산 화면에서도 보임 */
   #prodBg.embed{display:flex!important;position:static;flex:1;min-height:0;background:var(--panel);padding:0;align-items:stretch;justify-content:center;z-index:auto}
   #prodBg.embed #prodBox{width:100%!important;max-width:760px!important;max-height:none!important;height:auto;border-radius:0;box-shadow:none;overflow:auto}
   .mbox{background:var(--panel);border-radius:12px;width:min(560px,100%);max-height:88vh;overflow:auto;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.3)}
@@ -1216,8 +1217,9 @@ function renderPresence(){
   const uniq=[...new Set(list)];
   bar.innerHTML='<span onclick="openPeople()" style="cursor:pointer" title="전체 직원 목록 · 업무요청">👥</span>'
     +'<span class="names"><b>'+uniq.length+'명 접속</b>'+(uniq.length?' — '+esc(uniq.join(', ')):'')+'</span>'
-    +'<span title="이 화면의 버전" style="font-size:10px;color:var(--muted);white-space:nowrap">v'+APP_VER+'</span>'
+    +'<span onclick="fitBottomAsk()" title="버전 · 누르면 화면 아래 맞춤(입력칸이 잘릴 때)" style="font-size:10px;color:var(--muted);white-space:nowrap;cursor:pointer;text-decoration:underline dotted">v'+APP_VER+'</span>'
     +'<button onclick="toggleAlert()" title="새 메시지 소리·진동·알림 (주말·공휴일·평일 18~07시는 매너타임으로 조용)">'+(ALERT_ON?(isQuiet()?'🌙 매너타임':'🔔 알림'):'🔕 알림')+'</button>'
+    +(function(){ try{ const n=ntcPending().length; return '<button onclick="ntcOpen()" title="공지함 — 지난 공지와 확인한 사람 보기"'+(n?' style="background:#fff3d6;border-color:#d9a400;font-weight:800"':'')+'>📢 공지'+(n?' '+n:'')+'</button>'; }catch(e){ return ''; } })()
     +'<button onclick="changeName()">✏ 내 이름: '+esc(MYNAME)+'</button>'
     +'<button onclick="toggleSearch()" title="채팅 검색">🔍</button>';
 }
@@ -1954,6 +1956,7 @@ function stateHtml0(id,m){
     const n=(m.orders||[]).some(x=>ORDERS[x]) ? 1 : ordersFromMsg(id).length;
     const dupOnly=!n && (m.dupOf || /중복/.test(m.res||''));      // 이미 다른 메시지로 등록된 주문 — 누락 아님
     if(dupOnly) return '<span class="m-state done" style="cursor:pointer;text-decoration:underline" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="같은 주문이 이미 등록돼 있어 건너뜀 — 눌러서 내역 보기">✓ 중복</span>';
+    if(!n && /사무실 보관|다음 주문 때 함께|바로 붙였습니다/.test(m.res||'')) return '<span class="m-state done" style="cursor:pointer;text-decoration:underline" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="날짜 미정·이월분으로 사무실 칸에 보관됨 — 눌러서 내역 보기">📌 보관</span>';   // v7.37: 보관된 글은 '주문 0건' 경고가 아님
     if(!n && roomOf(id).parse && !m.sys && looksLikeOrder(m.text||'')) return '<span class="m-state" style="cursor:pointer;text-decoration:underline;color:#b35c00;font-weight:800" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="분석은 끝났지만 이 메시지로 만들어진 주문이 없습니다 — 눌러서 사유 보기">⚠ 주문 0건 · 사유</span>';
     return '<span class="m-state done" style="cursor:pointer" onclick="event.stopPropagation();showParseInfo(\''+esc(id)+'\')" title="눌러서 분석 내역 보기">✓</span>';
   }
@@ -2158,6 +2161,109 @@ async function forceRetryNow(id){   // 확인 창 없이 바로 재분석 (showP
     await processMessage(id, Object.assign({}, m, {status:'parsing'}), tok);
   }catch(e){ alert('재분석 실패: '+e.message); }
 }
+/* ========== [v7.39] 📢 공지사항 — 채팅 화면 맨 위에 띄우고 [확인했습니다]를 받음. 누가 언제 확인했는지는 공지함에서 봄 ==========
+   저장: meta/notices/{id} = {text, by, byName, ts, to('전체' 또는 팀 이름), targets:{uid:이름}, acks:{uid:{at,name}}, closed, closedAt}
+   · 올리기: 관리자·팀장 (접속 줄의 [📢 공지] → 공지함 맨 위)
+   · 대상 직원 화면: 확인할 때까지 모든 방(생산 화면 포함) 맨 위에 노란 띠로 계속 보임 → [✔ 확인했습니다]
+   · 공지함: 지난 공지 전체 · 확인 n/전체 · 확인한 사람(시각)과 아직 안 한 사람 */
+let NOTICES={}, NTC_DETAIL={}, NTC_SEEN_IDS=null;
+(function(){ let n=0; const t=setInterval(()=>{ n++; try{ if(typeof fbReady!=='undefined' && fbReady && db && ME){ clearInterval(t);
+  db.ref('meta/notices').limitToLast(80).on('value', s=>{ const v=s.val()||{};
+    try{ const pend=Object.keys(v).filter(id=>ntcIsPending(v[id])); if(NTC_SEEN_IDS && pend.some(id=>!NTC_SEEN_IDS.has(id))){ try{ beep(); if(navigator.vibrate) navigator.vibrate([120,60,120]); }catch(e){} } NTC_SEEN_IDS=new Set(pend); }catch(e){}
+    NOTICES=v; try{ ntcBarRender(); renderPresence(); if(document.getElementById('ntcBg') && document.getElementById('ntcBg').style.display!=='none') ntcListRender(); }catch(e){} }, ()=>{}); } }catch(e){} if(n>240) clearInterval(t); }, 500); })();
+function ntcIsPending(x){ return !!(x && !x.closed && ME && x.targets && x.targets[ME.uid] && !(x.acks && x.acks[ME.uid])); }
+function ntcPending(){ return Object.keys(NOTICES).filter(id=>ntcIsPending(NOTICES[id])).sort((a,b)=>(NOTICES[a].ts||0)-(NOTICES[b].ts||0)); }
+function ntcWhen(ts){ return new Date(ts||0).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}); }
+function ntcCanPost(){ try{ return !!(IS_ADMIN || isLead()); }catch(e){ return false; } }
+function ntcBarRender(){
+  let bar=document.getElementById('noticeBar'); const tabs=document.getElementById('roomTabs');
+  if(!bar){ if(!tabs) return; bar=document.createElement('div'); bar.id='noticeBar'; tabs.insertAdjacentElement('beforebegin', bar); }
+  const ids=ntcPending(); if(!ids.length){ bar.innerHTML=''; bar.style.display='none'; return; }
+  bar.style.display=''; const show=ids.slice(0,2);
+  bar.innerHTML=show.map(id=>{ const x=NOTICES[id];
+    return '<div style="margin:6px 8px 0;border:2px solid #d9a400;background:#fff8d6;border-radius:9px;padding:9px 10px">'
+      +'<div style="font-size:12px;font-weight:800;color:#7a5a00;margin-bottom:3px">📢 공지 · '+esc(x.byName||'')+' · '+ntcWhen(x.ts)+(x.to&&x.to!=='전체'?' · '+esc(x.to)+'팀':'')+'</div>'
+      +'<div style="font-size:15px;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere;max-height:26vh;overflow:auto">'+esc(x.text)+'</div>'
+      +'<button onclick="ntcAck(\''+esc(id)+'\',this)" style="margin-top:7px;width:100%;border:none;background:#1f6b3a;color:#fff;border-radius:7px;padding:10px;font-size:15px;font-weight:800;cursor:pointer">✔ 확인했습니다</button></div>'; }).join('')
+    +(ids.length>show.length?'<div onclick="ntcOpen()" style="margin:4px 8px 0;font-size:12px;color:#7a5a00;font-weight:800;cursor:pointer;text-decoration:underline">확인 안 한 공지가 '+(ids.length-show.length)+'건 더 있습니다 — 공지함 열기</div>':'')
+    +'<div style="height:6px"></div>';
+}
+async function ntcAck(id, btn){
+  if(!ME) return; if(btn){ btn.disabled=true; btn.textContent='저장 중…'; }
+  try{ await db.ref('meta/notices/'+id+'/acks/'+ME.uid).set({at:Date.now(), name:MYNAME}); toast('✔ 공지를 확인했습니다'); }
+  catch(e){ alert('저장 실패: '+(e.message||e)); if(btn){ btn.disabled=false; btn.textContent='✔ 확인했습니다'; } }
+}
+function ntcOpen(){
+  let bg=document.getElementById('ntcBg');
+  if(!bg){ bg=document.createElement('div'); bg.id='ntcBg'; bg.style.cssText='display:none;position:fixed;inset:0;z-index:365;background:rgba(0,0,0,.45);align-items:center;justify-content:center;padding:10px';
+    bg.innerHTML='<div id="ntcBox" style="background:#fff;border-radius:12px;width:min(560px,100%);max-height:90vh;overflow:auto;-webkit-overflow-scrolling:touch;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.3)"></div>';
+    bg.addEventListener('click', e=>{ if(e.target===bg) ntcClose(); }); document.body.appendChild(bg); }
+  bg.style.display='flex'; ntcListRender();
+}
+function ntcClose(){ const bg=document.getElementById('ntcBg'); if(bg) bg.style.display='none'; }
+function ntcTeams(){ try{ return [...new Set(Object.keys(USERS).map(u=>USERS[u]&&USERS[u].team).filter(Boolean))]; }catch(e){ return []; } }
+function ntcListRender(){
+  const box=document.getElementById('ntcBox'); if(!box) return;
+  const keepTxt=(document.getElementById('ntcText')||{}).value||'', keepTo=(document.getElementById('ntcTo')||{}).value||'전체', sc=box.scrollTop;
+  let h='<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b style="font-size:16px">📢 공지함</b><button onclick="ntcClose()" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button></div>';
+  if(ntcCanPost()){
+    h+='<div style="border:1px solid #d9a400;background:#fffdf0;border-radius:9px;padding:9px;margin-bottom:12px"><div style="font-size:12px;font-weight:800;color:#7a5a00;margin-bottom:5px">새 공지 올리기 (관리자·팀장)</div>'
+      +'<textarea id="ntcText" placeholder="공지 내용" style="width:100%;min-height:80px;box-sizing:border-box;padding:9px;border:1px solid #ccd3dc;border-radius:7px;font-size:15px;font-family:inherit">'+esc(keepTxt)+'</textarea>'
+      +'<div style="display:flex;gap:6px;margin-top:6px;align-items:center"><span style="font-size:12px;color:#555;white-space:nowrap">받는 사람</span><select id="ntcTo" style="flex:1;min-width:0;font-size:14px;padding:8px 6px;border:1px solid #ccd3dc;border-radius:7px"><option value="전체">전체 직원</option>'
+      +ntcTeams().map(t=>'<option value="'+esc(t)+'"'+(keepTo===t?' selected':'')+'>'+esc(t)+'팀만</option>').join('')+'</select>'
+      +'<button onclick="ntcPost(this)" style="border:none;background:#8a1c1c;color:#fff;border-radius:7px;padding:9px 14px;font-size:14px;font-weight:800;cursor:pointer;white-space:nowrap">📢 올리기</button></div>'
+      +'<div style="font-size:11px;color:#777;margin-top:4px">※ 올리면 받는 사람 화면 맨 위에 [확인했습니다]를 누를 때까지 계속 뜹니다.</div></div>';
+  }
+  const ids=Object.keys(NOTICES).filter(id=>NOTICES[id]&&NOTICES[id].text).sort((a,b)=>(NOTICES[b].ts||0)-(NOTICES[a].ts||0));
+  if(!ids.length) h+='<div style="padding:20px;text-align:center;color:#888;font-size:14px">아직 공지가 없습니다.</div>';
+  ids.forEach(id=>{ const x=NOTICES[id], tg=x.targets||{}, ak=x.acks||{}, tu=Object.keys(tg), done=tu.filter(u=>ak[u]), wait=tu.filter(u=>!ak[u]);
+    const mine=ME&&tg[ME.uid], myAck=ME&&ak[ME.uid], owner=ME&&(x.by===ME.uid||IS_ADMIN), open=!!NTC_DETAIL[id], all=tu.length&&!wait.length;
+    h+='<div style="border:1px solid '+(x.closed?'#ddd':'#cfd6de')+';border-radius:9px;padding:9px 10px;margin-bottom:8px;'+(x.closed?'background:#f7f7f7;color:#777':'')+'">'
+      +'<div style="font-size:11.5px;color:#666;margin-bottom:3px">'+esc(x.byName||'')+' · '+ntcWhen(x.ts)+' · '+(x.to&&x.to!=='전체'?esc(x.to)+'팀':'전체')+(x.closed?' · <b>내림</b>':'')+'</div>'
+      +'<div style="font-size:15px;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere">'+esc(x.text)+'</div>'
+      +'<div style="display:flex;gap:8px;align-items:center;margin-top:7px;flex-wrap:wrap">'
+      +'<span onclick="NTC_DETAIL[\''+esc(id)+'\']=!NTC_DETAIL[\''+esc(id)+'\'];ntcListRender()" style="cursor:pointer;border-radius:14px;padding:4px 10px;font-size:12.5px;font-weight:800;background:'+(all?'#e7f2ea':'#fff3d6')+';color:'+(all?'#1f6b3a':'#7a5a00')+';border:1px solid '+(all?'#9fd0ad':'#e0b96a')+'">확인 '+done.length+' / '+tu.length+'명 '+(open?'▲':'▼ 누가 확인했나')+'</span>'
+      +(mine?(myAck?'<span style="font-size:12px;color:#1f6b3a;font-weight:800">✔ 내가 확인: '+ntcWhen(myAck.at)+'</span>':(x.closed?'':'<button onclick="ntcAck(\''+esc(id)+'\',this)" style="border:none;background:#1f6b3a;color:#fff;border-radius:7px;padding:6px 12px;font-size:13px;font-weight:800;cursor:pointer">✔ 확인했습니다</button>')):'<span style="font-size:11.5px;color:#999">내가 받는 공지 아님</span>')
+      +'</div>';
+    if(open){
+      h+='<div style="margin-top:8px;border-top:1px dashed #dde3ea;padding-top:7px;font-size:13px">'
+        +'<div style="font-weight:800;color:#1f6b3a;margin-bottom:3px">✔ 확인한 사람 '+done.length+'명</div>'
+        +(done.length?done.sort((a,b)=>(ak[a].at||0)-(ak[b].at||0)).map(u=>'<div style="display:flex;justify-content:space-between;padding:2px 0"><span>'+esc(tg[u]===true?userName(u):(tg[u]||ak[u].name||userName(u)))+'</span><span style="color:#666;font-size:12px">'+ntcWhen(ak[u].at)+'</span></div>').join(''):'<div style="color:#999">없음</div>')
+        +'<div style="font-weight:800;color:#b23b32;margin:7px 0 3px">⏳ 아직 확인 안 한 사람 '+wait.length+'명</div>'
+        +(wait.length?'<div style="line-height:1.7">'+wait.map(u=>'<span style="display:inline-block;border:1px solid #e8a9a4;background:#fdecec;border-radius:12px;padding:1px 9px;margin:0 4px 4px 0">'+esc(tg[u]===true?userName(u):(tg[u]||userName(u)))+'</span>').join('')+'</div>':'<div style="color:#1f6b3a">모두 확인했습니다 🎉</div>')
+        +(owner?'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">'
+          +((wait.length&&!x.closed)?'<button onclick="ntcRemind(\''+esc(id)+'\')" style="border:1px solid #1a4f9c;background:#fff;color:#1a4f9c;border-radius:7px;padding:6px 10px;font-size:12.5px;font-weight:800;cursor:pointer">🔔 안 한 사람에게 다시 알림</button>':'')
+          +'<button onclick="ntcSetClosed(\''+esc(id)+'\','+(x.closed?'false':'true')+')" style="border:1px solid #999;background:#fff;border-radius:7px;padding:6px 10px;font-size:12.5px;cursor:pointer">'+(x.closed?'다시 올리기':'공지 내리기')+'</button>'
+          +'<button onclick="ntcDel(\''+esc(id)+'\')" style="border:1px solid #d9a9a4;background:#fff;color:#b23b32;border-radius:7px;padding:6px 10px;font-size:12.5px;cursor:pointer">🗑 삭제</button></div>':'')
+        +'</div>';
+    }
+    h+='</div>'; });
+  box.innerHTML=h; box.scrollTop=sc;
+}
+async function ntcPost(btn){
+  if(!ntcCanPost()){ alert('공지는 관리자·팀장만 올릴 수 있습니다.'); return; }
+  const text=(document.getElementById('ntcText').value||'').trim(); if(!text){ alert('공지 내용을 적어 주세요'); return; }
+  const to=(document.getElementById('ntcTo')||{}).value||'전체';
+  const uids=Object.keys(USERS).filter(u=>{ const x=USERS[u]; return x && !x.left && (x.email||x.nick) && (to==='전체' || x.team===to); });
+  if(ME && !uids.includes(ME.uid)) uids.push(ME.uid);
+  if(uids.length<2 && !confirm('받는 직원이 없습니다(본인만). 그래도 올릴까요?')) return;
+  if(!confirm((to==='전체'?'전체 직원':to+'팀')+' '+uids.length+'명에게 공지를 올립니다.\n\n'+text.slice(0,120)+(text.length>120?'…':''))) return;
+  const targets={}; uids.forEach(u=>{ targets[u]=userName(u)||true; });
+  const acks={}; acks[ME.uid]={at:Date.now(), name:MYNAME};      // 올린 사람은 확인한 것으로
+  btn.disabled=true; btn.textContent='올리는 중…';
+  try{ await db.ref('meta/notices').push().set({text, by:ME.uid, byName:MYNAME, ts:Date.now(), to, targets, acks});
+    document.getElementById('ntcText').value=''; toast('📢 공지를 올렸습니다 ('+uids.length+'명)');
+    try{ sendPushOut('📢 공지'+(to==='전체'?'':'('+to+'팀)')+': '+text.slice(0,140)); }catch(e){}
+  }catch(e){ alert('올리기 실패: '+(e.message||e)+'\n\n(권한 오류면 Firebase 규칙에서 meta/notices 쓰기가 막힌 것입니다)'); }
+  btn.disabled=false; btn.textContent='📢 올리기';
+}
+function ntcRemind(id){ const x=NOTICES[id]; if(!x) return; const wait=Object.keys(x.targets||{}).filter(u=>!(x.acks&&x.acks[u]));
+  if(!wait.length) return; if(!confirm('아직 확인 안 한 '+wait.length+'명에게 알림을 다시 보낼까요?')) return;
+  try{ sendPushOut('📢 공지 확인 부탁드립니다 — '+wait.map(u=>x.targets[u]===true?userName(u):x.targets[u]).join(', ')+': '+String(x.text).slice(0,100)); toast('🔔 다시 알렸습니다'); }catch(e){ alert('알림 실패: '+(e.message||e)); } }
+async function ntcSetClosed(id, on){ try{ await db.ref('meta/notices/'+id).update({closed:on?1:null, closedAt:on?Date.now():null}); }catch(e){ alert('실패: '+(e.message||e)); } }
+async function ntcDel(id){ const x=NOTICES[id]; if(!x) return; if(!confirm('이 공지를 지울까요? 확인 기록도 함께 지워집니다.\n(기록을 남기려면 [공지 내리기]를 쓰세요)')) return;
+  try{ await db.ref('meta/notices/'+id).remove(); }catch(e){ alert('삭제 실패: '+(e.message||e)); } }
+
 /* ========== [v7.32] 🚛 입고 예정 품목 — 입출고 방에 올린 발주(사진·글)를 읽어 방 맨 위에 체크 목록으로 ==========
    · 사진: 아래 [📋 입고 예정으로 등록] 또는 설명에 "발주"가 있으면 AI가 읽음 → 확인 창에서 고친 뒤 등록
    · 발주 표 사진: 색이 칠해지고 O 표시가 있는 행 = 이미 입고 → 등록하지 않음. 색이 없거나 O가 없는 행 = 미입고 → 등록 (확인 창에서 바꿀 수 있음, v7.30)
@@ -3216,6 +3322,31 @@ async function prodReportShow(send, btn){
     prodRender();
   }catch(e){}
 }, 90000); })();
+
+/* ========== [v7.37] 화면 아래 맞춤 — 폰에서 입력칸이 시스템 버튼 줄(|||  ○  <)에 가려질 때 ==========
+   · 자동: 브라우저가 알려 주는 아래 여백(safe-area)이 0인데 화면이 쓸 수 있는 높이보다 크게 잡혀 있으면 그만큼 줄임
+   · 수동: 접속 줄의 버전 글자(v7.37)를 누르면 이 기기에서만 쓰는 아래 여백을 직접 정함 (localStorage chat_bottom_pad) */
+function fitBottomApply(){
+  try{
+    const man=localStorage.getItem('chat_bottom_pad'); let pad=0;
+    if(man!==null && man!=='' && man!=='auto'){ pad=Math.max(0, Math.min(200, parseInt(man,10)||0)); }
+    else{
+      const probe=document.createElement('div'); probe.style.cssText='position:fixed;left:0;bottom:0;height:0;padding-bottom:env(safe-area-inset-bottom);visibility:hidden'; document.body.appendChild(probe);
+      const inset=parseFloat(getComputedStyle(probe).paddingBottom)||0; probe.remove();
+      const over=(window.innerHeight||0)-(screen.availHeight||0);          // 쓸 수 있는 높이보다 크게 잡힌 만큼
+      if(inset<1 && over>8 && over<=90 && !document.querySelector('input:focus,textarea:focus')) pad=Math.round(over);
+    }
+    document.documentElement.style.setProperty('--bpad', pad+'px');
+  }catch(e){}
+}
+function fitBottomAsk(){
+  let cur=''; try{ cur=localStorage.getItem('chat_bottom_pad')||''; }catch(e){}
+  const v=prompt('화면 아래 맞춤 (이 기기에만 적용)\n\n입력칸이나 전송 버튼이 화면 아래에서 잘리면 숫자를 넣으세요.\n· 보통 48 을 넣으면 맞습니다. 그래도 잘리면 60, 너무 뜨면 30.\n· 0 = 여백 없음 / 비워 두면 자동', (cur==='auto'?'':cur));
+  if(v===null) return;
+  try{ if(String(v).trim()==='') localStorage.removeItem('chat_bottom_pad'); else localStorage.setItem('chat_bottom_pad', String(Math.max(0, Math.min(200, parseInt(v,10)||0)))); }catch(e){}
+  fitBottomApply(); try{ toast('화면 아래 맞춤을 적용했습니다'); }catch(e){}
+}
+try{ fitBottomApply(); window.addEventListener('resize', ()=>setTimeout(fitBottomApply, 200)); window.addEventListener('orientationchange', ()=>setTimeout(fitBottomApply, 400)); }catch(e){}
 
 async function forceRetry(id){
   const m=CHAT[id]; if(!m||m.sys||!m.text) return;
@@ -4539,8 +4670,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.36';
-const APP_BUILD=736;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.39';
+const APP_BUILD=739;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
