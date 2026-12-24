@@ -11,10 +11,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="주문방">
 <!--
-  신화미트 주문방 (chat.html) v7.45 — 2026-12-24
+  신화미트 주문방 (chat.html) v7.48 — 2026-12-24
   (버전 설명은 최근 2개만 남깁니다. 그 전 내용은 예전 파일에 있습니다)
-  · v7.45: 미처리 목록 — 출고완료만 체크한 주문이 접힌 묶음으로 들어가 안 보이던 것을 고침. 전산처리와 출고완료가 둘 다 돼야 목록에서 빠짐.
-  · v7.44: 이월분·날짜 미정 보관분의 거래처 비교를 고침 — "경인로"로 보관된 것이 "경인로 570" 주문에 붙지 않던 문제(뒤에 붙은 숫자만 다른 이름은 같은 거래처로 봄).
+  · v7.48: 옛 글(최근 200건보다 앞)을 수정하면 주문이 주문노트에서 사라지던 문제 — 이전 주문은 되돌리는데 다시 분석은 건너뛰던 것을 고침(분석 잠금이 옛 글에서 실패).
+  · v7.47: 옛 글(최근 200건보다 앞 — 검색·'옛 대화 더'로 불러온 글)을 수정하면 저장은 되는데 화면에 반영되지 않던 것을 고침.
 -->
 <style>
   :root{
@@ -170,6 +170,8 @@
   .msg-row.hit .bubble a{color:#1a4f9c !important}
   .bubble{user-select:text;-webkit-user-select:text}
   .msg-row.hit-cur .bubble{box-shadow:0 0 0 3px var(--accent)}
+  .sys-row.hit .sys{background:#fff3b0 !important;color:var(--ink) !important;box-shadow:0 0 0 2px #e0b800}   /* v7.46: 안내 글이 검색에 걸렸을 때도 표시 */
+  .sys-row.hit-cur .sys{box-shadow:0 0 0 3px var(--accent)}
   /* 📋 주문 진행 칩 (말풍선 옆) */
   .ochips{display:flex;gap:2px;flex-wrap:wrap;max-width:150px}
   .msg-row.mine .ochips{justify-content:flex-end}
@@ -1259,16 +1261,17 @@ async function ensureTwoWeeks(){
       box.insertBefore(row, box.firstChild);
     });
     box.scrollTop=keepTop+(box.scrollHeight-keepH);
-    runSearch();
+    runSearch(true);
   }catch(e){ console.warn('2주 로드', e); if(cnt) cnt.textContent=''; }
 }
 function clearSearchMarks(){
-  document.querySelectorAll('.msg-row.hit,.msg-row.hit-cur').forEach(e=>e.classList.remove('hit','hit-cur'));
+  document.querySelectorAll('#chatScroll .hit,#chatScroll .hit-cur').forEach(e=>e.classList.remove('hit','hit-cur'));
   SEARCH_HITS=[]; SEARCH_CUR=-1;
   const c=document.getElementById('searchCnt'); if(c) c.textContent='';
 }
-function runSearch(){
+function runSearch(keep){   // v7.46: keep=true(대화를 더 불러온 뒤 다시 찾기)면 보고 있던 결과를 그대로 두고 화면도 옮기지 않음
   const q=(document.getElementById('searchIn').value||'').trim().toLowerCase();
+  const curId=(keep && SEARCH_CUR>=0)?SEARCH_HITS[SEARCH_CUR]:null;
   clearSearchMarks();
   if(!q) return;
   // v6.62: 부분 일치 — 띄어쓰기 무시, 여러 단어는 모두 포함(AND)
@@ -1285,6 +1288,8 @@ function runSearch(){
   ids.forEach(id=>{ const el=document.getElementById('m_'+id); if(el) el.classList.add('hit'); });
   { const oldest=Math.min(...Object.values(CHAT).map(m=>m&&m.ts||Infinity)); const rng=isFinite(oldest)?' · '+fmtDT(oldest).slice(0,8)+'~':'';
     document.getElementById('searchCnt').textContent=(ids.length?ids.length+'건':'없음')+rng; }
+  if(curId && ids.indexOf(curId)>=0){ SEARCH_CUR=ids.indexOf(curId); const el=document.getElementById('m_'+curId); if(el) el.classList.add('hit-cur');
+    document.getElementById('searchCnt').textContent=(SEARCH_CUR+1)+' / '+ids.length+'건'; return; }
   if(ids.length){ SEARCH_CUR=ids.length-1; focusHit(); }
 }
 function searchNav(d){
@@ -1293,7 +1298,7 @@ function searchNav(d){
   focusHit();
 }
 function focusHit(){
-  document.querySelectorAll('.msg-row.hit-cur').forEach(e=>e.classList.remove('hit-cur'));
+  document.querySelectorAll('#chatScroll .hit-cur').forEach(e=>e.classList.remove('hit-cur'));
   const id=SEARCH_HITS[SEARCH_CUR]; const el=document.getElementById('m_'+id);
   if(el){ el.classList.add('hit-cur'); el.scrollIntoView({block:'center', behavior:'smooth'}); }
   document.getElementById('searchCnt').textContent=(SEARCH_CUR+1)+' / '+SEARCH_HITS.length+'건';
@@ -1339,7 +1344,7 @@ async function loadAllOlder(){
     btn.textContent = atStart ? ('📜 '+from+' 처음까지 다 불러옴') : ('📜 '+from+'부터 로드됨 · 더 불러오기');
     btn.title = atStart ? '이 방의 첫 메시지까지 모두 불러왔습니다 — 더 옛 대화는 없습니다' : '한 번에 8,000건씩 불러옵니다. 다시 누르면 더 옛 대화를 이어서 불러옵니다';
   }
-  runSearch();
+  runSearch(true);
 }
 /* 최근 200건 이전의 옛 대화를 300건씩 추가 로드 */
 async function loadOlder(){
@@ -1371,7 +1376,7 @@ async function loadOlder(){
     box.scrollTop=box.scrollHeight-keepH;
     OLDER_LOADED+=arr.length;
     if(btn){ btn.disabled=false; btn.textContent=arr.length?('옛 대화 더 (+'+arr.length+')'):'더 이상 없음'; }
-    runSearch();
+    runSearch(true);
   }catch(e){ if(btn){ btn.disabled=false; btn.textContent='옛 대화 더'; } alert('불러오기 실패: '+e.message); }
 }
 async function changeName(){
@@ -1563,13 +1568,14 @@ function startChat(){
 function subscribeRoom(){
   ROOM_LISTENERS.forEach(r=>{ try{ r.off(); }catch(e){} }); ROOM_LISTENERS=[];
   for(const k in CHAT) delete CHAT[k];
+  LIVE_KEYS=[]; MSG_WATCHED={};
   document.getElementById('chatScroll').innerHTML='';
   clearReply();
   try{ TWOWEEK_LOADED[CUR_ROOM.id]=false; }catch(e){}
   const ref=roomRef().limitToLast(200);
   const rid=CUR_ROOM.id;
   ref.on('child_added', s=>{
-    const m=s.val(); if(!m) return; m._room=rid; CHAT[s.key]=m;
+    const m=s.val(); if(!m) return; m._room=rid; CHAT[s.key]=m; LIVE_KEYS.push(s.key);
     appendMsg(s.key, m);
     if(CUR_ROOM.parse){
       if(IS_RUNNER && m.status==='parsing' && !m.lock && (m.ts||0)>BOOT_TS-5*60*1000){
@@ -3902,6 +3908,7 @@ async function saveEditMsg(id){
   if(!nv){ alert('내용이 비어 있습니다. 삭제하려면 🗑 삭제를 쓰세요.'); return; }
   closeMsgMenu();
   if(nv===m.text) return;
+  watchMsg(id);   // v7.47: 옛 글이면 수정 결과가 화면에 반영되도록
   try{
     await rollbackMsg(id);
     const tok=newTok();
@@ -4161,12 +4168,12 @@ async function processMessage(msgId, m, tok){
   // 🔒 처리 잠금 획득 — 다른 화면이 최근에 잡고 있으면 물러남
   try{
     const tr=await mref.transaction(c=>{
-      if(!c) return;
+      if(!c) return c;   // v7.48: 이 화면이 실시간으로 받고 있지 않은 옛 글은 처음에 빈 값으로 보임 — 여기서 그만두면 분석이 건너뛰어져 주문이 사라졌음. 빈 값을 돌려주면 서버의 실제 글로 다시 시도함
       if(c.status==='done' || c.deleted) return;                                       // 이미 완료 — 재처리 금지
       if(c.lock && c.lock!==tok && c.lockAt && Date.now()-c.lockAt<LOCK_TTL) return;   // 남이 처리 중
       c.lock=tok; c.lockAt=Date.now(); return c;
     });
-    if(!tr.committed){ console.log('🔒 완료됐거나 다른 화면이 처리 중 — 건너뜀', msgId); return; }
+    if(!tr.committed || !tr.snapshot || !tr.snapshot.exists()){ console.log('🔒 완료됐거나 다른 화면이 처리 중(또는 없는 글) — 건너뜀', msgId); return; }
   }catch(e){ console.warn('lock',e); return; }   // v6.69: 잠금을 못 잡으면 처리하지 않음 (중복 분석 방지)
   // v6.69: 처리 중 20초마다 잠금 시각 갱신 — 오래 걸려도 다른 화면(자기 자신 포함)이 '멈춤'으로 오인해 또 분석하지 않게
   pqSet(msgId);   // v6.93: 분석 대기열 등록 — 이 기기가 중간에 꺼져도 자동처리 화면이 이어받음
@@ -4745,6 +4752,16 @@ let CUR_ROOM=ROOMS[0];
 function roomOf(id){ const m=CHAT[id]; const rid=(m&&m._room)||CUR_ROOM.id; return ROOMS.find(r=>r.id===rid)||CUR_ROOM; }
 function roomRef(){ return db.ref(CUR_ROOM.path); }                  // 현재 방
 function msgRef(id){ return db.ref(roomOf(id).path+'/'+id); }         // 메시지가 속한 방
+/* v7.47: 화면이 실시간으로 받는 것은 최근 200건뿐 — 그보다 옛 글(검색·'옛 대화 더'로 불러온 글)을 수정하면 저장은 되는데 화면이 안 바뀌던 문제.
+   옛 글을 수정할 때 그 글 하나를 따로 지켜봐서 글 내용·분석 상태가 화면에 바로 반영되게 함 */
+let LIVE_KEYS=[], MSG_WATCHED={};
+function msgIsLive(id){ return LIVE_KEYS.slice(-200).indexOf(id)>=0; }
+function watchMsg(id){
+  try{ if(!id || !CHAT[id] || msgIsLive(id) || MSG_WATCHED[id]) return false;
+    const rid=CHAT[id]._room||CUR_ROOM.id, ref=msgRef(id); MSG_WATCHED[id]=1;
+    ref.on('value', s=>{ const m=s.val(); if(!m || CUR_ROOM.id!==rid) return; m._room=rid; CHAT[id]=m; updateMsg(id, m); }, ()=>{});
+    ROOM_LISTENERS.push(ref); return true; }catch(e){ return false; }
+}
 const ORDER_ROOM=ROOMS[0];
 let ROOM_LISTENERS=[], LAST_READ={}, ROOM_LAST={}, ROOM_UNREAD={};
 let ROOMS_ON={};   // 관리자 ON/OFF (meta/roomsOn/{id}) — toggle 방만 해당
@@ -4753,8 +4770,8 @@ let RUNNER_ALIVE=0;                                   // 자동처리 화면의 
 let RUNNER_SEEN=false;                                 // v6.69: 생존 신호를 한 번이라도 받았는지
 function runnerAlive(){ return !IS_RUNNER && (Date.now()-RUNNER_ALIVE)<130*1000; }   // v6.69: 백그라운드 탭 타이머 지연(최대 1분) 감안
 const STALE_MS=IS_RUNNER ? 150*1000 : 180*1000;  // v6.69: 처리 중엔 20초마다 잠금이 갱신됨 → 이 시간 동안 갱신이 없을 때만 '멈춤'
-const APP_VER='7.45';
-const APP_BUILD=745;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
+const APP_VER='7.48';
+const APP_BUILD=748;   // 🔄 정수 빌드번호 — 배포마다 +1 (버전 비교용)   // 🔄 배포 버전 — 새 파일이 올라가면 열린 화면들이 자동 새로고침
 function newTok(){ return Math.random().toString(36).slice(2,10)+Date.now().toString(36); }
 /* ===== v6.93: 분석 대기열 (meta/pq/{msgId} = {at, room, tg}) =====
    분석을 시작한 메시지를 올려 두고, 끝나면(완료·삭제) 내린다. 자동처리 화면이 주기적으로 훑어
